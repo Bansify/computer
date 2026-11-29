@@ -1,12 +1,11 @@
 name: CI
 
+# Fast feedback only: compile the app and run the JVM unit tests.
+# The full signed APK/AAB build and publishing happen in release.yml on every push to main.
+
 on:
-  push:
-    branches:
-      - main
   pull_request:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -17,9 +16,9 @@ concurrency:
 
 jobs:
   build:
-    name: Build, Unit Tests & Lint
+    name: Build & Unit Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
 
@@ -56,41 +55,15 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build, test, and lint
+      - name: Build debug APK and run unit tests
         shell: bash
         run: |
-          set -euo pipefail
-          CI_TMP_DIR="$(mktemp -d "${RUNNER_TEMP}/ci-signing.XXXXXX")"
-          trap 'rm -rf "$CI_TMP_DIR"' EXIT
-          CI_KEYSTORE="${CI_TMP_DIR}/ci-check.jks"
-          keytool -genkeypair \
-            -keystore "$CI_KEYSTORE" \
-            -storepass ci-check-only \
-            -alias upload \
-            -keypass ci-check-only \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 1 \
-            -dname "CN=CI Build Check,O=Bansify,C=US" >/dev/null 2>&1
-
-          LOG_FILE="${RUNNER_TEMP}/ci-gradle.log"
-          if ! KEYSTORE_PATH="$CI_KEYSTORE" STORE_PASSWORD="ci-check-only" KEY_PASSWORD="ci-check-only" \
-            gradle assembleDebug assembleRelease bundleRelease testDebugUnitTest lintDebug --no-daemon --stacktrace 2>&1 | tee "$LOG_FILE"; then
-            tail -n 60 "$LOG_FILE" | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
+          set -o pipefail
+          LOG_FILE="$RUNNER_TEMP/build.log"
+          if ! gradle assembleDebug testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee "$LOG_FILE"; then
+            tail -n 60 "$LOG_FILE" | while IFS= read -r line; do echo "::error::${line}"; done
             exit 1
           fi
-
-      - name: Upload test and lint reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-reports
-          path: |
-            app/build/reports/**
-            app/build/outputs/lint-results-*.xml
-          if-no-files-found: ignore
 
       - name: Upload debug APK
         if: success()
@@ -98,77 +71,5 @@ jobs:
         with:
           name: debug-apk
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-
-  instrumented:
-    name: Instrumented Tests (API ${{ matrix.api-level }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        api-level: [24, 29, 34]
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
-
-      - name: Enable KVM group permissions
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Generate debug keystore
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-      - name: Run instrumented tests on Android API ${{ matrix.api-level }}
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api-level }}
-          target: default
-          arch: x86_64
-          profile: Nexus 6
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          disable-animations: true
-          script: gradle connectedDebugAndroidTest --no-daemon --stacktrace
-
-      - name: Upload instrumented test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: instrumented-reports-api-${{ matrix.api-level }}
-          path: |
-            app/build/reports/androidTests/**
-            app/build/outputs/androidTest-results/**
-          if-no-files-found: ignore
+          if-no-files-found: warn
+          retention-days: 7

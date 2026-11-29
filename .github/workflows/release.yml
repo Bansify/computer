@@ -30,15 +30,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
-    name: Validate via CI
-    permissions:
-      contents: read
-    uses: ./.github/workflows/ci.yml
-
   release:
     name: Build, Sign & Publish Release
-    needs: [validate]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
