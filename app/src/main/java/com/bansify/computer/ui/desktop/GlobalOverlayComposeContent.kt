@@ -65,7 +65,8 @@ fun OverlayThemedHost(
 fun OverlayExactTaskbarContent(
     viewModel: DesktopViewModel,
     onGoHome: () -> Unit,
-    onCollapseOverlayTaskbar: () -> Unit
+    onCollapseOverlayTaskbar: () -> Unit,
+    onPopupInteractionChanged: (Boolean) -> Unit = {}
 ) {
     OverlayThemedHost(viewModel = viewModel) {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -135,7 +136,8 @@ fun OverlayExactTaskbarContent(
                     onCollapseOverlayTaskbar()
                     onGoHome()
                 },
-                lastExternalAppLabel = lastExternalAppLabel
+                lastExternalAppLabel = lastExternalAppLabel,
+                onPopupInteractionChanged = onPopupInteractionChanged
             )
         }
     }

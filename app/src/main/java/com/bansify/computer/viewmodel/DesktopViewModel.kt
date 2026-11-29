@@ -34,6 +34,7 @@ import com.bansify.computer.model.DesktopIconSize
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.DesktopWindow
 import com.bansify.computer.model.InstalledAndroidApp
+import com.bansify.computer.model.OverlayTaskbarHideMode
 import com.bansify.computer.model.ShortcutTargetType
 import com.bansify.computer.model.StoreCatalogApp
 import com.bansify.computer.model.SystemNotification
@@ -1710,10 +1711,29 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         showToast(if (next) "Taskbar & floating apps over other apps enabled" else "Overlay taskbar in other apps disabled")
     }
 
+    fun setOverlayTaskbarHideMode(mode: OverlayTaskbarHideMode) {
+        updateSettings {
+            it.copy(
+                overlayTaskbarHideModeId = mode.id,
+                overlayAutoHideTaskbar = mode != OverlayTaskbarHideMode.ALWAYS_VISIBLE
+            )
+        }
+        val msg = when (mode) {
+            OverlayTaskbarHideMode.INSTANT -> "Overlay taskbar: Instant hide when mouse leaves"
+            OverlayTaskbarHideMode.DELAY_2S -> "Overlay taskbar: 2-second hold auto-hide"
+            OverlayTaskbarHideMode.ALWAYS_VISIBLE -> "Overlay taskbar: Always visible over apps"
+        }
+        showToast(msg)
+    }
+
     fun toggleOverlayAutoHideTaskbar() {
-        val next = !settings.value.overlayAutoHideTaskbar
-        updateSettings { it.copy(overlayAutoHideTaskbar = next) }
-        showToast(if (next) "Overlay taskbar auto-hide (2s) enabled" else "Overlay taskbar stays visible over apps")
+        val currentMode = settings.value.overlayTaskbarHideMode
+        val nextMode = if (currentMode == OverlayTaskbarHideMode.ALWAYS_VISIBLE) {
+            OverlayTaskbarHideMode.DELAY_2S
+        } else {
+            OverlayTaskbarHideMode.ALWAYS_VISIBLE
+        }
+        setOverlayTaskbarHideMode(nextMode)
     }
 
     fun openAccessibilitySettings() {

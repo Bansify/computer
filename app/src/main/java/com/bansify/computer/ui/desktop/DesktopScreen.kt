@@ -877,7 +877,7 @@ internal fun WindowAppRouter(
             onSetCustomShortcut = { viewModel.setCustomShortcut(it) },
             onClearCustomShortcut = { viewModel.clearCustomShortcut(it) },
             onToggleOverlayTaskbarInApps = { viewModel.toggleOverlayTaskbarInApps() },
-            onToggleOverlayAutoHideTaskbar = { viewModel.toggleOverlayAutoHideTaskbar() },
+            onSelectOverlayTaskbarHideMode = { viewModel.setOverlayTaskbarHideMode(it) },
             onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
             onOpenOverlaySettings = { viewModel.openOverlayPermissionSettings() },
             onOpenAllFilesSettings = { viewModel.openAllFilesAccessSettings() },

@@ -13,6 +13,7 @@ import com.bansify.computer.model.CustomShortcutBinding
 import com.bansify.computer.model.DEFAULT_PINNED_TASKBAR_SYSTEM_KINDS
 import com.bansify.computer.model.DesktopIconSize
 import com.bansify.computer.model.DesktopSettings
+import com.bansify.computer.model.OverlayTaskbarHideMode
 import com.bansify.computer.model.ShortcutTargetType
 import com.bansify.computer.model.WallpaperOption
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +50,7 @@ class SettingsDataStore(private val context: Context) {
         val BRIGHTNESS_PERCENT = intPreferencesKey("brightness_percent")
         val OVERLAY_TASKBAR_IN_APPS = booleanPreferencesKey("overlay_taskbar_in_apps")
         val OVERLAY_AUTO_HIDE_TASKBAR = booleanPreferencesKey("overlay_auto_hide_taskbar")
+        val OVERLAY_TASKBAR_HIDE_MODE = stringPreferencesKey("overlay_taskbar_hide_mode")
         val OVERSCAN_DP = intPreferencesKey("overscan_dp")
         val UI_SCALE_PERCENT = intPreferencesKey("ui_scale_percent")
         val SCREENSAVER_MINUTES = intPreferencesKey("screensaver_minutes")
@@ -85,6 +87,11 @@ class SettingsDataStore(private val context: Context) {
     private fun readSettings(prefs: Preferences): DesktopSettings {
         val iconSizeId = prefs[Keys.ICON_SIZE_ID] ?: DesktopIconSize.SMALL.id
         val fallbackIconDp = DesktopIconSize.fromId(iconSizeId).iconDp.toInt()
+        val legacyOverlayAutoHide = prefs[Keys.OVERLAY_AUTO_HIDE_TASKBAR] ?: true
+        val resolvedOverlayHideMode = OverlayTaskbarHideMode.fromId(
+            prefs[Keys.OVERLAY_TASKBAR_HIDE_MODE]
+                ?: if (legacyOverlayAutoHide) OverlayTaskbarHideMode.DELAY_2S.id else OverlayTaskbarHideMode.ALWAYS_VISIBLE.id
+        )
         return DesktopSettings(
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             wallpaperId = prefs[Keys.WALLPAPER_ID] ?: WallpaperOption.BLOOM_DARK.id,
@@ -110,7 +117,8 @@ class SettingsDataStore(private val context: Context) {
             nightLight = prefs[Keys.NIGHT_LIGHT] ?: false,
             brightnessPercent = (prefs[Keys.BRIGHTNESS_PERCENT] ?: 100).coerceIn(15, 100),
             overlayTaskbarInAppsEnabled = prefs[Keys.OVERLAY_TASKBAR_IN_APPS] ?: true,
-            overlayAutoHideTaskbar = prefs[Keys.OVERLAY_AUTO_HIDE_TASKBAR] ?: true,
+            overlayAutoHideTaskbar = resolvedOverlayHideMode != OverlayTaskbarHideMode.ALWAYS_VISIBLE,
+            overlayTaskbarHideModeId = resolvedOverlayHideMode.id,
             overscanPaddingDp = prefs[Keys.OVERSCAN_DP] ?: 0,
             uiScalePercent = prefs[Keys.UI_SCALE_PERCENT] ?: 100,
             screensaverMinutes = prefs[Keys.SCREENSAVER_MINUTES] ?: 5,
@@ -153,8 +161,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.DESKTOP_ALARM_ENABLED] = updated.desktopAlarmEnabled
             prefs[Keys.NIGHT_LIGHT] = updated.nightLight
             prefs[Keys.BRIGHTNESS_PERCENT] = updated.brightnessPercent.coerceIn(15, 100)
+            val resolvedHideMode = updated.overlayTaskbarHideMode
             prefs[Keys.OVERLAY_TASKBAR_IN_APPS] = updated.overlayTaskbarInAppsEnabled
-            prefs[Keys.OVERLAY_AUTO_HIDE_TASKBAR] = updated.overlayAutoHideTaskbar
+            prefs[Keys.OVERLAY_AUTO_HIDE_TASKBAR] = resolvedHideMode != OverlayTaskbarHideMode.ALWAYS_VISIBLE
+            prefs[Keys.OVERLAY_TASKBAR_HIDE_MODE] = resolvedHideMode.id
             prefs[Keys.OVERSCAN_DP] = updated.overscanPaddingDp.coerceIn(0, 48)
             prefs[Keys.UI_SCALE_PERCENT] = updated.uiScalePercent.coerceIn(80, 150)
             prefs[Keys.SCREENSAVER_MINUTES] = updated.screensaverMinutes.coerceIn(0, 30)

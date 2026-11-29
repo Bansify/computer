@@ -41,6 +41,7 @@ import com.bansify.computer.MainActivity
 import com.bansify.computer.R
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.DesktopWindow
+import com.bansify.computer.model.OverlayTaskbarHideMode
 import com.bansify.computer.model.WindowSnapState
 import com.bansify.computer.ui.desktop.OverlayExactTaskbarContent
 import com.bansify.computer.ui.desktop.OverlayFloatingAppWindowContent
@@ -269,12 +270,32 @@ class GlobalOverlayTaskbarManager(
     private var isExternalAppActive = false
     private var isTaskbarExpanded = false
     private var isMouseOverTaskbar = false
+    private var isPointerPressedOnTaskbar = false
+    private var isTaskbarPopupActive = false
     private var lastRaisedWindowId: String? = null
     private var currentSettings = DesktopSettings()
     private var currentUiState = DesktopUiState()
 
+    private fun hideMode(): OverlayTaskbarHideMode = currentSettings.overlayTaskbarHideMode
+    private fun isAutoHideEnabled(): Boolean = hideMode() != OverlayTaskbarHideMode.ALWAYS_VISIBLE
+    private fun mouseLeaveHideDelayMs(): Long = when (hideMode()) {
+        OverlayTaskbarHideMode.INSTANT -> INSTANT_HIDE_DEBOUNCE_MS
+        OverlayTaskbarHideMode.DELAY_2S -> AUTO_HIDE_TIMEOUT_MS
+        OverlayTaskbarHideMode.ALWAYS_VISIBLE -> AUTO_HIDE_TIMEOUT_MS
+    }
+    private fun postClickHideDelayMs(): Long = when (hideMode()) {
+        OverlayTaskbarHideMode.INSTANT -> POST_CLICK_GRACE_MS
+        OverlayTaskbarHideMode.DELAY_2S -> AUTO_HIDE_TIMEOUT_MS
+        OverlayTaskbarHideMode.ALWAYS_VISIBLE -> AUTO_HIDE_TIMEOUT_MS
+    }
+
     private val autoHideRunnable = Runnable {
-        if (currentSettings.overlayAutoHideTaskbar && !isMouseOverTaskbar && !hasOpenOverlayFlyout()) {
+        if (isAutoHideEnabled() &&
+            !isMouseOverTaskbar &&
+            !isPointerPressedOnTaskbar &&
+            !isTaskbarPopupActive &&
+            !hasOpenOverlayFlyout()
+        ) {
             collapseTaskbarToHandle()
         }
     }
@@ -295,9 +316,13 @@ class GlobalOverlayTaskbarManager(
                 val heightOrScaleChanged =
                     currentSettings.taskbarHeightDp != settings.taskbarHeightDp ||
                         currentSettings.uiScalePercent != settings.uiScalePercent
+                val hideModeChanged = currentSettings.overlayTaskbarHideMode != settings.overlayTaskbarHideMode
                 currentSettings = settings
                 if (isExternalAppActive) {
-                    syncAllOverlayLayers(recreateTaskbar = heightOrScaleChanged)
+                    syncAllOverlayLayers(
+                        recreateTaskbar = heightOrScaleChanged,
+                        hideModeChanged = hideModeChanged
+                    )
                 } else {
                     syncDimmerOverlay()
                 }
@@ -310,8 +335,12 @@ class GlobalOverlayTaskbarManager(
             val heightOrScaleChanged =
                 currentSettings.taskbarHeightDp != settings.taskbarHeightDp ||
                     currentSettings.uiScalePercent != settings.uiScalePercent
+            val hideModeChanged = currentSettings.overlayTaskbarHideMode != settings.overlayTaskbarHideMode
             currentSettings = settings
-            syncAllOverlayLayers(recreateTaskbar = heightOrScaleChanged)
+            syncAllOverlayLayers(
+                recreateTaskbar = heightOrScaleChanged,
+                hideModeChanged = hideModeChanged
+            )
         }
     }
 
@@ -334,11 +363,13 @@ class GlobalOverlayTaskbarManager(
             if (!active) {
                 isTaskbarExpanded = false
                 isMouseOverTaskbar = false
+                isPointerPressedOnTaskbar = false
+                isTaskbarPopupActive = false
                 mainHandler.removeCallbacks(autoHideRunnable)
                 tearDownAllInteractiveOverlaysLocked()
             } else {
-                isTaskbarExpanded = !currentSettings.overlayAutoHideTaskbar
-                syncAllOverlayLayers(recreateTaskbar = false)
+                isTaskbarExpanded = !isAutoHideEnabled()
+                syncAllOverlayLayers(recreateTaskbar = false, hideModeChanged = false)
             }
             syncDimmerOverlay()
             updateViewModelOverlayFlag()
@@ -396,7 +427,7 @@ class GlobalOverlayTaskbarManager(
             updateViewModelOverlayFlag()
             return
         }
-        if (isTaskbarExpanded || !currentSettings.overlayAutoHideTaskbar || hasOpenOverlayFlyout()) {
+        if (isTaskbarExpanded || !isAutoHideEnabled() || hasOpenOverlayFlyout()) {
             if (taskbarHost?.isAlive() != true) {
                 showExactComposeTaskbar()
             }
@@ -411,7 +442,7 @@ class GlobalOverlayTaskbarManager(
         updateViewModelOverlayFlag()
     }
 
-    private fun syncAllOverlayLayers(recreateTaskbar: Boolean) {
+    private fun syncAllOverlayLayers(recreateTaskbar: Boolean, hideModeChanged: Boolean) {
         syncDimmerOverlay()
         val enabled = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()
         if (!enabled) {
@@ -420,7 +451,7 @@ class GlobalOverlayTaskbarManager(
             return
         }
 
-        if (!currentSettings.overlayAutoHideTaskbar) {
+        if (!isAutoHideEnabled()) {
             isTaskbarExpanded = true
             mainHandler.removeCallbacks(autoHideRunnable)
         }
@@ -431,6 +462,15 @@ class GlobalOverlayTaskbarManager(
                 taskbarHost = null
             }
             showExactComposeTaskbar()
+            if (hideModeChanged &&
+                isAutoHideEnabled() &&
+                !isMouseOverTaskbar &&
+                !isPointerPressedOnTaskbar &&
+                !isTaskbarPopupActive &&
+                !hasOpenOverlayFlyout()
+            ) {
+                scheduleAutoHide(mouseLeaveHideDelayMs())
+            }
         } else {
             showCollapsedHandlePill()
         }
@@ -448,6 +488,8 @@ class GlobalOverlayTaskbarManager(
         flyoutHost = null
         floatingHosts.values.forEach { it.detach() }
         floatingHosts.clear()
+        isPointerPressedOnTaskbar = false
+        isTaskbarPopupActive = false
         mainHandler.removeCallbacks(autoHideRunnable)
     }
 
@@ -519,17 +561,27 @@ class GlobalOverlayTaskbarManager(
         if (!canRenderOverlay()) return
         isTaskbarExpanded = true
         isMouseOverTaskbar = false
+        isPointerPressedOnTaskbar = false
         showExactComposeTaskbar()
-        if (currentSettings.overlayAutoHideTaskbar) {
-            scheduleAutoHide()
+        if (isAutoHideEnabled()) {
+            // Give the freshly attached taskbar a brief safety window to receive its first
+            // ACTION_HOVER_ENTER; once hovered, moving the mouse away uses Instant (140ms) or 2s.
+            val initialDelay = if (hideMode() == OverlayTaskbarHideMode.INSTANT) {
+                INITIAL_EXPAND_FALLBACK_MS
+            } else {
+                AUTO_HIDE_TIMEOUT_MS
+            }
+            scheduleAutoHide(initialDelay)
         }
         updateViewModelOverlayFlag()
     }
 
     private fun collapseTaskbarToHandle() {
-        if (!currentSettings.overlayAutoHideTaskbar) return
+        if (!isAutoHideEnabled()) return
         isTaskbarExpanded = false
         isMouseOverTaskbar = false
+        isPointerPressedOnTaskbar = false
+        isTaskbarPopupActive = false
         mainHandler.removeCallbacks(autoHideRunnable)
         if (hasOpenOverlayFlyout()) {
             viewModel.closeAllFlyouts()
@@ -543,10 +595,10 @@ class GlobalOverlayTaskbarManager(
         updateViewModelOverlayFlag()
     }
 
-    private fun scheduleAutoHide() {
+    private fun scheduleAutoHide(delayMs: Long = mouseLeaveHideDelayMs()) {
         mainHandler.removeCallbacks(autoHideRunnable)
-        if (currentSettings.overlayAutoHideTaskbar) {
-            mainHandler.postDelayed(autoHideRunnable, AUTO_HIDE_TIMEOUT_MS)
+        if (isAutoHideEnabled()) {
+            mainHandler.postDelayed(autoHideRunnable, delayMs)
         }
     }
 
@@ -558,8 +610,13 @@ class GlobalOverlayTaskbarManager(
         handleView = null
 
         if (taskbarHost?.isAlive() == true) {
-            if (currentSettings.overlayAutoHideTaskbar && !isMouseOverTaskbar && !hasOpenOverlayFlyout()) {
-                scheduleAutoHide()
+            if (isAutoHideEnabled() &&
+                !isMouseOverTaskbar &&
+                !isPointerPressedOnTaskbar &&
+                !isTaskbarPopupActive &&
+                !hasOpenOverlayFlyout()
+            ) {
+                scheduleAutoHide(mouseLeaveHideDelayMs())
             }
             return
         }
@@ -574,20 +631,26 @@ class GlobalOverlayTaskbarManager(
             },
             onHoverExited = {
                 isMouseOverTaskbar = false
-                if (!hasOpenOverlayFlyout()) scheduleAutoHide()
+                if (!isPointerPressedOnTaskbar && !isTaskbarPopupActive && !hasOpenOverlayFlyout()) {
+                    scheduleAutoHide(mouseLeaveHideDelayMs())
+                }
             },
             onOutsideTouch = {
-                if (currentSettings.overlayAutoHideTaskbar && !hasOpenOverlayFlyout()) {
+                if (isAutoHideEnabled() && !isTaskbarPopupActive && !hasOpenOverlayFlyout()) {
                     collapseTaskbarToHandle()
                 }
             },
             onInsideTouchDown = {
+                isPointerPressedOnTaskbar = true
                 isMouseOverTaskbar = true
                 mainHandler.removeCallbacks(autoHideRunnable)
             },
             onInsideTouchUp = {
+                isPointerPressedOnTaskbar = false
                 isMouseOverTaskbar = false
-                if (!hasOpenOverlayFlyout()) scheduleAutoHide()
+                if (!isTaskbarPopupActive && !hasOpenOverlayFlyout()) {
+                    scheduleAutoHide(postClickHideDelayMs())
+                }
             }
         )
 
@@ -618,8 +681,22 @@ class GlobalOverlayTaskbarManager(
                     onGoHome()
                 },
                 onCollapseOverlayTaskbar = {
-                    if (currentSettings.overlayAutoHideTaskbar) {
+                    if (isAutoHideEnabled()) {
                         collapseTaskbarToHandle()
+                    }
+                },
+                onPopupInteractionChanged = { active ->
+                    mainHandler.post {
+                        isTaskbarPopupActive = active
+                        if (active) {
+                            mainHandler.removeCallbacks(autoHideRunnable)
+                        } else if (isTaskbarExpanded &&
+                            !isMouseOverTaskbar &&
+                            !isPointerPressedOnTaskbar &&
+                            !hasOpenOverlayFlyout()
+                        ) {
+                            scheduleAutoHide(mouseLeaveHideDelayMs())
+                        }
                     }
                 }
             )
@@ -639,8 +716,13 @@ class GlobalOverlayTaskbarManager(
         if (!shouldShow) {
             flyoutHost?.detach()
             flyoutHost = null
-            if (isTaskbarExpanded && currentSettings.overlayAutoHideTaskbar && !isMouseOverTaskbar) {
-                scheduleAutoHide()
+            if (isTaskbarExpanded &&
+                isAutoHideEnabled() &&
+                !isMouseOverTaskbar &&
+                !isPointerPressedOnTaskbar &&
+                !isTaskbarPopupActive
+            ) {
+                scheduleAutoHide(mouseLeaveHideDelayMs())
             }
             return
         }
@@ -724,7 +806,7 @@ class GlobalOverlayTaskbarManager(
 
         val (screenW, screenH) = screenDimensionsPx()
         val scaleFactor = currentSettings.uiScalePercent.coerceIn(80, 150) / 100f
-        val barReservePx = if (!currentSettings.overlayAutoHideTaskbar) {
+        val barReservePx = if (!isAutoHideEnabled()) {
             (dp(currentSettings.taskbarHeightDp.coerceIn(44, 68)) * scaleFactor).roundToInt()
         } else {
             dp(16)
@@ -1021,6 +1103,9 @@ class GlobalOverlayTaskbarManager(
     companion object {
         private const val TAG = "BansifyOverlayTaskbar"
         const val AUTO_HIDE_TIMEOUT_MS = 2000L
+        private const val INSTANT_HIDE_DEBOUNCE_MS = 140L
+        private const val POST_CLICK_GRACE_MS = 420L
+        private const val INITIAL_EXPAND_FALLBACK_MS = 1800L
     }
 }
 

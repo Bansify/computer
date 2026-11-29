@@ -166,6 +166,37 @@ val DEFAULT_PINNED_TASKBAR_SYSTEM_KINDS: Set<String> = setOf(
     AppKind.SETTINGS.name
 )
 
+enum class OverlayTaskbarHideMode(
+    val id: String,
+    val label: String,
+    val badge: String,
+    val subtitle: String
+) {
+    INSTANT(
+        id = "instant",
+        label = "Instant Hide (On Mouse Leave)",
+        badge = "Instant",
+        subtitle = "Hides immediately as soon as the mouse leaves the taskbar area."
+    ),
+    DELAY_2S(
+        id = "delay_2s",
+        label = "2-Second Hold Auto-Hide",
+        badge = "2s Hold",
+        subtitle = "Stays visible for 2 seconds after the mouse leaves, then collapses to the bottom pill."
+    ),
+    ALWAYS_VISIBLE(
+        id = "always_visible",
+        label = "Always Visible (Docked)",
+        badge = "Always On",
+        subtitle = "Keeps the full taskbar visible at the bottom over other Android apps."
+    );
+
+    companion object {
+        fun fromId(id: String?): OverlayTaskbarHideMode =
+            entries.firstOrNull { it.id == id } ?: DELAY_2S
+    }
+}
+
 data class DesktopSettings(
     val darkTheme: Boolean = true,
     val wallpaperId: String = WallpaperOption.BLOOM_DARK.id,
@@ -192,6 +223,7 @@ data class DesktopSettings(
     val brightnessPercent: Int = 100,
     val overlayTaskbarInAppsEnabled: Boolean = true,
     val overlayAutoHideTaskbar: Boolean = true,
+    val overlayTaskbarHideModeId: String = OverlayTaskbarHideMode.DELAY_2S.id,
     val overscanPaddingDp: Int = 0,
     val uiScalePercent: Int = 100,
     val screensaverMinutes: Int = 5, // 0 = Off
@@ -203,7 +235,10 @@ data class DesktopSettings(
     val userName: String = "Bansify User",
     val computerName: String = "BANSIFY-PC",
     val customShortcuts: List<CustomShortcutBinding> = emptyList()
-)
+) {
+    val overlayTaskbarHideMode: OverlayTaskbarHideMode
+        get() = OverlayTaskbarHideMode.fromId(overlayTaskbarHideModeId)
+}
 
 data class SystemTelemetry(
     val ramUsedMb: Long = 0,

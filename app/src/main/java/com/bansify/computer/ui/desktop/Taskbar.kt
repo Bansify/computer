@@ -49,8 +49,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -121,12 +123,22 @@ fun WindowsTaskbar(
     onNotificationClick: () -> Unit,
     onShowDesktopClick: () -> Unit,
     lastExternalAppLabel: String? = null,
+    onPopupInteractionChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var timeText by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf("") }
     var isEvening by remember { mutableStateOf(false) }
     var showTrayOverflow by remember { mutableStateOf(false) }
+    var activeSlotPopups by remember { mutableIntStateOf(0) }
+
+    val anyTaskbarPopupActive = showTrayOverflow || activeSlotPopups > 0
+    LaunchedEffect(anyTaskbarPopupActive) {
+        onPopupInteractionChanged(anyTaskbarPopupActive)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onPopupInteractionChanged(false) }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
@@ -365,6 +377,7 @@ fun WindowsTaskbar(
                     onSnapWindow = onSnapWindow,
                     onCloseWindow = onCloseWindow,
                     onUnpinFromTaskbar = { onUnpinSystemApp(kind, appLabel) },
+                    onPopupActiveDelta = { delta -> activeSlotPopups = (activeSlotPopups + delta).coerceAtLeast(0) },
                     testTag = "taskbar_app_${kind.name.lowercase()}"
                 ) {
                     SystemAppIconBadge(kind = kind, size = appIconSize)
@@ -389,6 +402,7 @@ fun WindowsTaskbar(
                     onSnapWindow = onSnapWindow,
                     onCloseWindow = onCloseWindow,
                     onUnpinFromTaskbar = { onUnpinWebApp(webApp) },
+                    onPopupActiveDelta = { delta -> activeSlotPopups = (activeSlotPopups + delta).coerceAtLeast(0) },
                     testTag = "taskbar_webapp_${webApp.id}"
                 ) {
                     WebAppIconBadge(iconUrl = webApp.iconUrl, accentColor = Color(webApp.accentHex), size = appIconSize)
@@ -408,6 +422,7 @@ fun WindowsTaskbar(
                     onSnapWindow = onSnapWindow,
                     onCloseWindow = onCloseWindow,
                     onUnpinFromTaskbar = { onUnpinAndroidApp(androidApp.packageName, androidApp.label) },
+                    onPopupActiveDelta = { delta -> activeSlotPopups = (activeSlotPopups + delta).coerceAtLeast(0) },
                     testTag = "taskbar_android_${androidApp.packageName}"
                 ) {
                     AndroidDrawableIcon(packageName = androidApp.packageName, contentDescription = androidApp.label, size = appIconSize)
@@ -435,6 +450,7 @@ fun WindowsTaskbar(
                         onSnapWindow = onSnapWindow,
                         onCloseWindow = onCloseWindow,
                         onUnpinFromTaskbar = null,
+                        onPopupActiveDelta = { delta -> activeSlotPopups = (activeSlotPopups + delta).coerceAtLeast(0) },
                         testTag = "taskbar_running_${win.id}"
                     ) {
                         SystemAppIconBadge(
@@ -655,6 +671,7 @@ private fun TaskbarWindowSlot(
     onSnapWindow: (String, WindowSnapState) -> Unit,
     onCloseWindow: (String) -> Unit,
     onUnpinFromTaskbar: (() -> Unit)? = null,
+    onPopupActiveDelta: (Int) -> Unit = {},
     testTag: String,
     content: @Composable () -> Unit
 ) {
@@ -664,6 +681,18 @@ private fun TaskbarWindowSlot(
     val slotHovered by slotInteraction.collectIsHoveredAsState()
     val cardHovered by cardInteraction.collectIsHoveredAsState()
     var showPeek by remember { mutableStateOf(false) }
+
+    val holdingPopup = showMenu || cardHovered
+    DisposableEffect(holdingPopup) {
+        if (holdingPopup) {
+            onPopupActiveDelta(1)
+        }
+        onDispose {
+            if (holdingPopup) {
+                onPopupActiveDelta(-1)
+            }
+        }
+    }
 
     LaunchedEffect(slotHovered, cardHovered, showMenu) {
         if ((slotHovered || cardHovered) && !showMenu) {

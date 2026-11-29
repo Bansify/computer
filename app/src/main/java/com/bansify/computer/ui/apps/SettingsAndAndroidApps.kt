@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -51,7 +52,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +63,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -96,6 +100,7 @@ import com.bansify.computer.model.CustomShortcutBinding
 import com.bansify.computer.model.DesktopIconSize
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.InstalledAndroidApp
+import com.bansify.computer.model.OverlayTaskbarHideMode
 import com.bansify.computer.model.ShortcutTargetType
 import com.bansify.computer.model.SystemTelemetry
 import com.bansify.computer.model.WallpaperOption
@@ -164,7 +169,7 @@ fun SettingsApp(
     onSetCustomShortcut: (CustomShortcutBinding) -> Unit,
     onClearCustomShortcut: (Int) -> Unit,
     onToggleOverlayTaskbarInApps: () -> Unit,
-    onToggleOverlayAutoHideTaskbar: () -> Unit,
+    onSelectOverlayTaskbarHideMode: (OverlayTaskbarHideMode) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenAllFilesSettings: () -> Unit,
@@ -800,7 +805,7 @@ fun SettingsApp(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        "Grant Android special permissions to enable the 2-second auto-hide taskbar inside other apps, full Device Storage access, global F1–F12 keys, and hardware brightness.",
+                                        "Grant Android special permissions to enable the floating taskbar & apps inside other apps, full Device Storage access, global F1–F12 keys, and hardware brightness.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -831,12 +836,109 @@ fun SettingsApp(
                             )
 
                             if (settings.overlayTaskbarInAppsEnabled) {
-                                SettingsToggleRow(
-                                    title = "Auto-Hide Overlay Taskbar After 2 Seconds",
-                                    subtitle = "Shows only the subtle bottom line pill inside other apps; hover bottom edge to reveal taskbar and auto-hide 2s after mouse leaves.",
-                                    checked = settings.overlayAutoHideTaskbar,
-                                    onToggle = onToggleOverlayAutoHideTaskbar
-                                )
+                                val selectedHideMode = settings.overlayTaskbarHideMode
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Overlay Taskbar Hide Behavior",
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "Select one active behavior when using other Android apps",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = selectedHideMode.badge,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+
+                                        OverlayTaskbarHideMode.entries.forEach { mode ->
+                                            val isSelected = selectedHideMode == mode
+                                            val modeIcon = when (mode) {
+                                                OverlayTaskbarHideMode.INSTANT -> Icons.Rounded.Bolt
+                                                OverlayTaskbarHideMode.DELAY_2S -> Icons.Rounded.Timer
+                                                OverlayTaskbarHideMode.ALWAYS_VISIBLE -> Icons.Rounded.Visibility
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 52.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                                                        else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+                                                    )
+                                                    .border(
+                                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                                        shape = RoundedCornerShape(10.dp)
+                                                    )
+                                                    .desktopHover(RoundedCornerShape(10.dp))
+                                                    .clickable { onSelectOverlayTaskbarHideMode(mode) }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                                    .testTag("settings_overlay_hide_mode_${mode.id}"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = modeIcon,
+                                                    contentDescription = mode.label,
+                                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = mode.label,
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = mode.subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                RadioButton(
+                                                    selected = isSelected,
+                                                    onClick = { onSelectOverlayTaskbarHideMode(mode) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
