@@ -27,6 +27,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        desktopViewModel.setForegroundActive(true)
+        BansifyAccessibilityService.setLauncherInForeground(true)
+    }
+
+    override fun onStop() {
+        desktopViewModel.setForegroundActive(false)
+        BansifyAccessibilityService.setLauncherInForeground(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -36,8 +48,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingShortcutIntent(intent: Intent?): Boolean {
-        val type = intent?.getStringExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TYPE)
-        val target = intent?.getStringExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TARGET)
+        if (intent == null) return false
+        if (intent.getBooleanExtra(BansifyAccessibilityService.EXTRA_GO_HOME, false)) {
+            intent.removeExtra(BansifyAccessibilityService.EXTRA_GO_HOME)
+            desktopViewModel.goToCleanHomeDesktop()
+            return true
+        }
+        if (intent.getBooleanExtra(BansifyAccessibilityService.EXTRA_OPEN_START_SEARCH, false)) {
+            intent.removeExtra(BansifyAccessibilityService.EXTRA_OPEN_START_SEARCH)
+            desktopViewModel.openStartMenuDirect(focusSearch = true)
+            return true
+        }
+        if (intent.getBooleanExtra(BansifyAccessibilityService.EXTRA_OPEN_START_MENU, false)) {
+            intent.removeExtra(BansifyAccessibilityService.EXTRA_OPEN_START_MENU)
+            desktopViewModel.openStartMenuDirect(focusSearch = false)
+            return true
+        }
+        if (intent.getBooleanExtra(BansifyAccessibilityService.EXTRA_OPEN_QUICK_SETTINGS, false)) {
+            intent.removeExtra(BansifyAccessibilityService.EXTRA_OPEN_QUICK_SETTINGS)
+            desktopViewModel.openQuickSettingsDirect()
+            return true
+        }
+        val type = intent.getStringExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TYPE)
+        val target = intent.getStringExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TARGET)
         if (!type.isNullOrBlank() && !target.isNullOrBlank()) {
             intent.removeExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TYPE)
             intent.removeExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TARGET)
@@ -82,9 +115,11 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
 
-                // F1 toggles Start Menu directly
-                code == KeyEvent.KEYCODE_F1 -> {
-                    desktopViewModel.toggleStartMenu()
+                // F1 (Fixed System Key): Always returns cleanly to Bansify Home Desktop
+                noModifiers && code == KeyEvent.KEYCODE_F1 -> {
+                    if (event.repeatCount == 0) {
+                        desktopViewModel.goToCleanHomeDesktop()
+                    }
                     return true
                 }
 

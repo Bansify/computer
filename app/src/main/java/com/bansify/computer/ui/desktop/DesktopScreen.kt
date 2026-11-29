@@ -47,7 +47,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -89,7 +88,18 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
     val stickyNotes by viewModel.stickyNotes.collectAsStateWithLifecycle()
     val androidApps by viewModel.androidApps.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val lastExternalAppLabel by com.bansify.computer.service.LastAppTracker.lastExternalLabel.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+
+    val activityContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(settings.brightnessPercent) {
+        val act = activityContext as? android.app.Activity ?: return@LaunchedEffect
+        runCatching {
+            val lp = act.window.attributes
+            lp.screenBrightness = (settings.brightnessPercent.coerceIn(15, 100) / 100f)
+            act.window.attributes = lp
+        }
+    }
 
     val wallpaperOption = remember(settings.wallpaperId) { WallpaperOption.fromId(settings.wallpaperId) }
     val wallpaperRes = remember(wallpaperOption) { wallpaperDrawableFor(wallpaperOption) }
@@ -169,13 +179,22 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                     }
                     .testTag("bansify_desktop_root")
             ) {
-                // 1. Wallpaper Background
-                Image(
-                    painter = painterResource(id = wallpaperRes),
-                    contentDescription = "Desktop Wallpaper",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                // 1. Wallpaper Background (single RGB_565 screen-sized decoded bitmap)
+                val wallpaperBitmap = rememberScreenWallpaperBitmap(wallpaperRes)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF171717))
+                ) {
+                    if (wallpaperBitmap != null) {
+                        Image(
+                            bitmap = wallpaperBitmap,
+                            contentDescription = "Desktop Wallpaper",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
 
                 // 2. Main Desktop Workspace + Auto-Hideable Bottom Taskbar
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -399,6 +418,7 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                             QuickSettingsFlyout(
                                 settings = settings,
                                 telemetry = telemetry,
+                                connectivityController = viewModel.connectivityController,
                                 onToggleTheme = { viewModel.toggleDarkTheme() },
                                 onToggleNightLight = { viewModel.toggleNightLight() },
                                 onToggleCenterTaskbar = { viewModel.toggleCenterTaskbar() },
@@ -406,6 +426,8 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                                 onToggleDesktopWidgets = { viewModel.toggleShowDesktopWidgets() },
                                 onToggleAdBlocker = { viewModel.toggleAdBlocker() },
                                 onSetVolume = { viewModel.setVolumePercent(it) },
+                                onSetBrightness = { viewModel.setBrightnessPercent(it) },
+                                onOpenWriteSettings = { viewModel.openWriteSettingsPermission() },
                                 onOpenSettings = { viewModel.openApp(AppKind.SETTINGS) },
                                 onOpenAndroidSettings = { viewModel.androidAppsProvider.openAndroidSystemSettings() },
                                 modifier = Modifier.heightIn(max = maxFlyoutH)
@@ -621,7 +643,8 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                                 onClipboardClick = { viewModel.toggleClipboardHistory() },
                                 onQuickSettingsClick = { viewModel.toggleQuickSettings() },
                                 onNotificationClick = { viewModel.toggleNotificationCenter() },
-                                onShowDesktopClick = { viewModel.minimizeAllOnCurrentDesktop() }
+                                onShowDesktopClick = { viewModel.toggleShowDesktopOrLastApp() },
+                                lastExternalAppLabel = lastExternalAppLabel
                             )
                         }
                     }
@@ -633,6 +656,16 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color(0x28FF9800))
+                    )
+                }
+
+                // 3b. HDMI TV-Safe Launcher Brightness Dimmer Filter (non-blocking)
+                if (settings.brightnessPercent < 100) {
+                    val dimAlpha = (((100 - settings.brightnessPercent) / 100f) * 0.72f).coerceIn(0f, 0.72f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = dimAlpha))
                     )
                 }
 
@@ -835,7 +868,11 @@ private fun WindowAppRouter(
             onUninstallWebApp = { id, name -> viewModel.uninstallWebApp(id, name) },
             onSetCustomShortcut = { viewModel.setCustomShortcut(it) },
             onClearCustomShortcut = { viewModel.clearCustomShortcut(it) },
+            onToggleOverlayTaskbarInApps = { viewModel.toggleOverlayTaskbarInApps() },
             onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
+            onOpenOverlaySettings = { viewModel.openOverlayPermissionSettings() },
+            onOpenAllFilesSettings = { viewModel.openAllFilesAccessSettings() },
+            onOpenWriteSettings = { viewModel.openWriteSettingsPermission() },
             onOpenHomeLauncherSettings = { viewModel.androidAppsProvider.openAndroidHomeSettings() },
             onOpenAndroidSettings = { viewModel.androidAppsProvider.openAndroidSystemSettings() }
         )

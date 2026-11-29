@@ -67,6 +67,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.bansify.computer.data.local.StickyNoteEntity
 import com.bansify.computer.model.SystemTelemetry
 import com.bansify.computer.model.WorkspacePreset
@@ -107,7 +110,8 @@ fun DesktopWidgetsLayer(
     var lastFiredMinute by remember { mutableStateOf("") }
     var showAlarmDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(alarmTime, alarmEnabled, alarmLabel) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, alarmTime, alarmEnabled, alarmLabel) {
         val tfMain = SimpleDateFormat("hh:mm", Locale.getDefault())
         val tfSec = SimpleDateFormat("ss", Locale.getDefault())
         val tfAmPm = SimpleDateFormat("a", Locale.getDefault())
@@ -116,39 +120,45 @@ fun DesktopWidgetsLayer(
         val dfFull = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault())
         val alarmFmt = SimpleDateFormat("EEE, hh:mm a", Locale.getDefault())
 
-        while (true) {
-            val now = Date()
-            timeMain = tfMain.format(now)
-            timeSeconds = tfSec.format(now)
-            amPmText = tfAmPm.format(now).uppercase(Locale.getDefault())
-            dayText = dfDay.format(now)
-            fullDateText = dfFull.format(now)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var tickCount = 0
+            while (true) {
+                val now = Date()
+                timeMain = tfMain.format(now)
+                timeSeconds = tfSec.format(now)
+                amPmText = tfAmPm.format(now).uppercase(Locale.getDefault())
+                dayText = dfDay.format(now)
+                fullDateText = dfFull.format(now)
 
-            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            greetingText = when (hour) {
-                in 5..11 -> "Good Morning"
-                in 12..16 -> "Good Afternoon"
-                in 17..20 -> "Good Evening"
-                else -> "Good Night"
-            }
-
-            // Read Android system alarm if available
-            val sysAlarm = runCatching {
-                val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-                am?.nextAlarmClock?.triggerTime?.let { alarmFmt.format(Date(it)) }
-            }.getOrNull()
-            systemNextAlarmText = sysAlarm
-
-            // Check built-in Bansify desktop alarm match
-            if (alarmEnabled && alarmTime.isNotBlank()) {
-                val cur24 = tf24.format(now)
-                if (cur24 == alarmTime && lastFiredMinute != cur24) {
-                    lastFiredMinute = cur24
-                    onTriggerAlarm(alarmLabel, "$timeMain $amPmText")
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                greetingText = when (hour) {
+                    in 5..11 -> "Good Morning"
+                    in 12..16 -> "Good Afternoon"
+                    in 17..20 -> "Good Evening"
+                    else -> "Good Night"
                 }
-            }
 
-            delay(1000L)
+                // Read Android system alarm every 30s instead of every 1s to cut Binder traffic
+                if (tickCount % 30 == 0) {
+                    val sysAlarm = runCatching {
+                        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                        am?.nextAlarmClock?.triggerTime?.let { alarmFmt.format(Date(it)) }
+                    }.getOrNull()
+                    systemNextAlarmText = sysAlarm
+                }
+                tickCount++
+
+                // Check built-in Bansify desktop alarm match
+                if (alarmEnabled && alarmTime.isNotBlank()) {
+                    val cur24 = tf24.format(now)
+                    if (cur24 == alarmTime && lastFiredMinute != cur24) {
+                        lastFiredMinute = cur24
+                        onTriggerAlarm(alarmLabel, "$timeMain $amPmText")
+                    }
+                }
+
+                delay(1000L)
+            }
         }
     }
 

@@ -27,6 +27,12 @@ class FileSystemManager(context: Context) {
 
     val rootDir: File = File(context.filesDir, "BansifyDrive")
     private val rootCanonical: String = runCatching { rootDir.canonicalPath }.getOrDefault(rootDir.absolutePath)
+    private val deviceRootDir: File = Environment.getExternalStorageDirectory()
+    private val deviceRootCanonical: String = runCatching { deviceRootDir.canonicalPath }.getOrDefault(deviceRootDir.absolutePath)
+
+    companion object {
+        const val DEVICE_STORAGE_PREFIX = "DeviceStorage"
+    }
 
     suspend fun ensureDefaultFilesAsync() = withContext(Dispatchers.IO) {
         runCatching {
@@ -116,11 +122,36 @@ class FileSystemManager(context: Context) {
         }
     }
 
+    private fun isDeviceStoragePath(relativePath: String): Boolean {
+        val cleaned = relativePath.trim().trimStart('/', '\\')
+        return cleaned == DEVICE_STORAGE_PREFIX || cleaned.startsWith("$DEVICE_STORAGE_PREFIX/")
+    }
+
+    private fun toRelativePath(file: File, inDeviceStorage: Boolean): String {
+        val canonical = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        return if (inDeviceStorage) {
+            val sub = canonical.removePrefix(deviceRootCanonical).trimStart(File.separatorChar)
+            if (sub.isEmpty()) DEVICE_STORAGE_PREFIX else "$DEVICE_STORAGE_PREFIX/$sub"
+        } else {
+            canonical.removePrefix(rootCanonical).trimStart(File.separatorChar)
+        }
+    }
+
     /**
-     * Resolves a relative path safely inside BansifyDrive with strict canonical boundary check.
+     * Resolves a relative path safely inside BansifyDrive or DeviceStorage with strict canonical boundary check.
      */
     fun resolveSafeFile(relativePath: String): File {
         val cleaned = relativePath.trim().trimStart('/', '\\')
+        if (isDeviceStoragePath(cleaned)) {
+            val sub = cleaned.removePrefix(DEVICE_STORAGE_PREFIX).trimStart('/', '\\')
+            val candidate = if (sub.isEmpty()) deviceRootDir else File(deviceRootDir, sub)
+            val canonical = candidate.canonicalFile
+            val path = canonical.path
+            require(path == deviceRootCanonical || path.startsWith(deviceRootCanonical + File.separator)) {
+                "Path escapes Device Storage root"
+            }
+            return canonical
+        }
         val candidate = if (cleaned.isEmpty()) rootDir else File(rootDir, cleaned)
         val canonical = candidate.canonicalFile
         val path = canonical.path
@@ -155,11 +186,12 @@ class FileSystemManager(context: Context) {
     }
 
     suspend fun listDirectory(relativePath: String): List<ExplorerItem> = withContext(Dispatchers.IO) {
-        val dir = resolveSafe(relativePath)
+        val inDevice = isDeviceStoragePath(relativePath)
+        val dir = runCatching { resolveSafe(relativePath) }.getOrNull() ?: return@withContext emptyList()
         if (!dir.exists() || !dir.isDirectory) return@withContext emptyList()
         dir.listFiles()
             ?.map { file ->
-                val rel = file.canonicalPath.removePrefix(rootCanonical).trimStart(File.separatorChar)
+                val rel = toRelativePath(file, inDevice)
                 ExplorerItem(
                     name = file.name,
                     relativePath = rel,
@@ -219,7 +251,7 @@ class FileSystemManager(context: Context) {
                 val target = resolveSafe(relPath)
                 target.parentFile?.mkdirs()
                 target.writeText(content)
-                target.canonicalPath.removePrefix(rootCanonical).trimStart(File.separatorChar)
+                toRelativePath(target, isDeviceStoragePath(parentRelativePath))
             }.getOrNull()
         }
 
@@ -244,8 +276,9 @@ class FileSystemManager(context: Context) {
     suspend fun renameItem(relativePath: String, newName: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val safeName = sanitizeName(newName)
+            val inDevice = isDeviceStoragePath(relativePath)
             val source = resolveSafe(relativePath)
-            val parentRel = source.parentFile?.canonicalPath?.removePrefix(rootCanonical)?.trimStart(File.separatorChar) ?: ""
+            val parentRel = source.parentFile?.let { toRelativePath(it, inDevice) } ?: ""
             val destRel = if (parentRel.isBlank()) safeName else "$parentRel/$safeName"
             val dest = resolveSafe(destRel)
             source.exists() && !dest.exists() && source.renameTo(dest)

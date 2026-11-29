@@ -178,8 +178,12 @@ fun BansifyBrowserApp(
     fun safeDestroyWebView(wv: WebView?) {
         if (wv == null) return
         runCatching {
-            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.onPause()
             wv.stopLoading()
+            wv.loadUrl("about:blank")
+            wv.clearHistory()
+            wv.removeAllViews()
+            (wv.parent as? ViewGroup)?.removeView(wv)
             wv.destroy()
         }
     }

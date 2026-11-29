@@ -27,7 +27,6 @@ class AndroidAppsProvider(private val context: Context) {
                     found[pkg] = InstalledAndroidApp(
                         packageName = pkg,
                         label = runCatching { info.loadLabel(pm)?.toString() }.getOrNull()?.ifBlank { pkg } ?: pkg,
-                        icon = runCatching { info.loadIcon(pm) }.getOrNull(),
                         isTvApp = false
                     )
                 }
@@ -47,7 +46,6 @@ class AndroidAppsProvider(private val context: Context) {
                     found[pkg] = InstalledAndroidApp(
                         packageName = pkg,
                         label = runCatching { info.loadLabel(pm)?.toString() }.getOrNull()?.ifBlank { pkg } ?: pkg,
-                        icon = runCatching { info.loadIcon(pm) }.getOrNull(),
                         isTvApp = true
                     )
                 }
@@ -64,6 +62,7 @@ class AndroidAppsProvider(private val context: Context) {
             ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
+            com.bansify.computer.service.LastAppTracker.recordLaunchedExternalApp(context, packageName)
             context.startActivity(intent)
             true
         }.getOrDefault(false)

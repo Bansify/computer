@@ -88,12 +88,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.bansify.computer.data.repository.ExplorerItem
 import com.bansify.computer.data.repository.FileSystemManager
 import com.bansify.computer.ui.desktop.ContextStripAction
@@ -126,6 +128,7 @@ fun FileExplorerApp(
     val places = remember {
         listOf(
             SidebarPlace("This PC", "", Icons.Rounded.Computer),
+            SidebarPlace("Device Storage", FileSystemManager.DEVICE_STORAGE_PREFIX, Icons.Rounded.Storage),
             SidebarPlace("Desktop", "Desktop", Icons.Rounded.DesktopWindows),
             SidebarPlace("Documents", "Documents", Icons.Rounded.Description),
             SidebarPlace("Downloads", "Downloads", Icons.Rounded.Download),
@@ -639,12 +642,52 @@ fun FileExplorerApp(
                         }
 
                         if (items.isEmpty()) {
+                            val inDeviceRoot = currentPath == FileSystemManager.DEVICE_STORAGE_PREFIX ||
+                                currentPath.startsWith("${FileSystemManager.DEVICE_STORAGE_PREFIX}/")
+                            val explorerContext = LocalContext.current
+                            val hasAllFiles = com.bansify.computer.service.SystemPermissionsHelper.hasAllFilesAccess(explorerContext)
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (inRecycleBin) "Recycle Bin is empty." else "This folder is empty.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (inDeviceRoot && !hasAllFiles) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Storage,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Text(
+                                            text = "All Files Storage Access Required",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Allow Bansify Computer to browse your Android TV / device storage folders.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = {
+                                                com.bansify.computer.service.SystemPermissionsHelper.openAllFilesAccessSettings(explorerContext)
+                                            }) {
+                                                Text("Grant All Files Access")
+                                            }
+                                            OutlinedButton(onClick = { refresh() }) {
+                                                Text("Refresh")
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = if (inRecycleBin) "Recycle Bin is empty." else "This folder is empty.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         } else if (isGridView) {
                             LazyVerticalGrid(
@@ -967,8 +1010,17 @@ private fun ExplorerDetailsPane(
                 contentAlignment = Alignment.Center
             ) {
                 if (imageFile != null && imageFile.exists()) {
+                    val context = LocalContext.current
+                    val thumbnailRequest = remember(imageFile.absolutePath) {
+                        ImageRequest.Builder(context)
+                            .data(imageFile)
+                            .size(240, 240)
+                            .allowRgb565(true)
+                            .crossfade(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = imageFile,
+                        model = thumbnailRequest,
                         contentDescription = selectedItem.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

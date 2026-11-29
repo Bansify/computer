@@ -313,8 +313,12 @@ fun WebAppWindowContent(
             controller.webView = null
             if (wv != null) {
                 runCatching {
-                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.onPause()
                     wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.clearHistory()
+                    wv.removeAllViews()
+                    (wv.parent as? ViewGroup)?.removeView(wv)
                     wv.destroy()
                 }
             }

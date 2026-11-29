@@ -1,16 +1,14 @@
 package com.bansify.computer.ui.desktop
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
 import android.util.LruCache
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,7 +26,9 @@ import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,12 +40,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.bansify.computer.model.AppKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun BansifyLogoIcon(
@@ -125,15 +130,15 @@ fun SystemAppIconBadge(
             Icons.Rounded.Description
         )
         AppKind.CALCULATOR -> Pair(
-            listOf(Color(0xFF4A4A4A), Color(0xFF2C2C2C)),
+            listOf(Color(0xFF525252), Color(0xFF2E2E2E)),
             Icons.Rounded.Calculate
         )
         AppKind.TERMINAL -> Pair(
-            listOf(Color(0xFF333333), Color(0xFF181818)),
+            listOf(Color(0xFF3A3A3A), Color(0xFF1E1E1E)),
             Icons.Rounded.Terminal
         )
         AppKind.SETTINGS -> Pair(
-            listOf(Color(0xFF6366F1), Color(0xFF4338CA)),
+            listOf(Color(0xFF6366F1), Color(0xFF4F46E5)),
             Icons.Rounded.Settings
         )
         AppKind.TASK_MANAGER -> Pair(
@@ -158,8 +163,7 @@ fun SystemAppIconBadge(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(Brush.linearGradient(colors))
-            .border(0.75.dp, Color.White.copy(alpha = 0.22f), shape),
+            .background(Brush.linearGradient(colors)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -178,6 +182,7 @@ fun WebAppIconBadge(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var iconLoaded by remember(iconUrl) { mutableStateOf(false) }
     val fallbackShape = RoundedCornerShape(size * 0.24f)
 
@@ -210,8 +215,15 @@ fun WebAppIconBadge(
             }
         }
         if (!iconUrl.isNullOrBlank()) {
+            val request = remember(iconUrl) {
+                ImageRequest.Builder(context)
+                    .data(iconUrl)
+                    .size(96, 96)
+                    .allowRgb565(true)
+                    .build()
+            }
             AsyncImage(
-                model = iconUrl,
+                model = request,
                 contentDescription = "Web app icon",
                 contentScale = ContentScale.Fit,
                 onSuccess = { iconLoaded = true },
@@ -224,16 +236,33 @@ fun WebAppIconBadge(
 
 @Composable
 fun AndroidDrawableIcon(
-    drawable: Drawable?,
+    packageName: String,
     contentDescription: String,
     size: Dp = 46.dp,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(drawable) { drawable?.toSafeBitmap() }
-    if (bitmap != null) {
+    val context = LocalContext.current.applicationContext
+    val gen = AppIconBitmapCache.trimGeneration
+    var imageBitmap by remember(packageName, gen) {
+        mutableStateOf<ImageBitmap?>(AppIconBitmapCache.getCached(packageName)?.asImageBitmap())
+    }
+
+    LaunchedEffect(packageName, gen) {
+        if (imageBitmap == null) {
+            val bmp = withContext(Dispatchers.IO) {
+                AppIconBitmapCache.loadForPackage(context, packageName)
+            }
+            if (bmp != null && !bmp.isRecycled) {
+                imageBitmap = bmp.asImageBitmap()
+            }
+        }
+    }
+
+    val loaded = imageBitmap
+    if (loaded != null) {
         // Respect each app icon's natural silhouette (circle, squircle, 3D icon, transparent edges)
         Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = loaded,
             contentDescription = contentDescription,
             modifier = modifier.size(size),
             contentScale = ContentScale.Fit
@@ -243,41 +272,54 @@ fun AndroidDrawableIcon(
             modifier = modifier
                 .size(size)
                 .clip(RoundedCornerShape(size * 0.24f))
-                .background(Color(0xFF22C55E)),
+                .background(Color(0xFF2E2E2E)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Rounded.Apps,
                 contentDescription = contentDescription,
-                tint = Color.White,
-                modifier = Modifier.size(size * 0.66f)
+                tint = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(size * 0.62f)
             )
         }
     }
 }
 
-private object AppIconBitmapCache {
-    private const val MAX_CACHE_BYTES = 8 * 1024 * 1024 // 8 MB cap for crisp 128px TV icons
-    private val cache = object : LruCache<Int, Bitmap>(MAX_CACHE_BYTES) {
-        override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+/**
+ * Bounded lazy Android app icon cache (3 MB cap, 96x96 max) that loads icons on-demand
+ * via PackageManager without retaining heavy Drawables in ViewModel state, and evicts on onTrimMemory.
+ */
+object AppIconBitmapCache {
+    private const val MAX_ICON_PX = 96
+    private const val MAX_CACHE_BYTES = 3 * 1024 * 1024 // Strict 3 MB cap (~85 crisp 96x96 icons)
+
+    private val cache = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
 
-    fun getOrRender(drawable: Drawable): Bitmap? {
-        val key = System.identityHashCode(drawable)
-        cache.get(key)?.let { cached ->
-            if (!cached.isRecycled) return cached
-        }
+    private val _trimGeneration = mutableIntStateOf(0)
+    val trimGeneration: Int
+        get() = _trimGeneration.intValue
+
+    fun getCached(packageName: String): Bitmap? {
+        val bmp = cache.get(packageName)
+        return if (bmp != null && !bmp.isRecycled) bmp else null
+    }
+
+    fun loadForPackage(context: Context, packageName: String): Bitmap? {
+        getCached(packageName)?.let { return it }
         val rendered = runCatching {
+            val drawable = context.packageManager.getApplicationIcon(packageName)
             if (drawable is BitmapDrawable && drawable.bitmap != null && !drawable.bitmap.isRecycled) {
                 val src = drawable.bitmap
-                if (src.width <= 128 && src.height <= 128) {
-                    src
+                if (src.width <= MAX_ICON_PX && src.height <= MAX_ICON_PX) {
+                    src.copy(Bitmap.Config.ARGB_8888, false) ?: src
                 } else {
-                    Bitmap.createScaledBitmap(src, 128, 128, true)
+                    Bitmap.createScaledBitmap(src, MAX_ICON_PX, MAX_ICON_PX, true)
                 }
             } else {
-                val w = drawable.intrinsicWidth.coerceIn(64, 128)
-                val h = drawable.intrinsicHeight.coerceIn(64, 128)
+                val w = drawable.intrinsicWidth.coerceIn(48, MAX_ICON_PX)
+                val h = drawable.intrinsicHeight.coerceIn(48, MAX_ICON_PX)
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
                 drawable.setBounds(0, 0, canvas.width, canvas.height)
@@ -285,9 +327,16 @@ private object AppIconBitmapCache {
                 bmp
             }
         }.getOrNull() ?: return null
-        cache.put(key, rendered)
+        cache.put(packageName, rendered)
         return rendered
     }
-}
 
-private fun Drawable.toSafeBitmap(): Bitmap? = AppIconBitmapCache.getOrRender(this)
+    fun trimHalf() {
+        cache.trimToSize(MAX_CACHE_BYTES / 2)
+    }
+
+    fun clear() {
+        cache.evictAll()
+        _trimGeneration.intValue += 1
+    }
+}

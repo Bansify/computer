@@ -26,9 +26,11 @@ import kotlinx.coroutines.launch
 
 /**
  * Global AccessibilityService for Android TV & Set-Top Boxes:
- * 1. Reliably adjusts media volume on physical USB/Bluetooth keyboard Volume Up/Down/Mute presses
- *    (even on Android TV boxes where launchers alone don't receive hardware audio key hooks).
- * 2. Launches user-assigned custom F2–F12 app shortcuts globally from inside any app or desktop.
+ * 1. Global F1 (Fixed): instantly returns to Bansify Home Desktop from inside any app.
+ * 2. Reliable hardware keyboard Volume Up/Down/Mute adjustment.
+ * 3. Launches user-assigned custom F2–F12 app shortcuts globally from inside any app.
+ * 4. Tracks foreground external apps for the bottom-right Home <-> Last App switcher and
+ *    manages the lightweight 2-second auto-hide global overlay taskbar inside other apps.
  */
 class BansifyAccessibilityService : AccessibilityService() {
 
@@ -37,19 +39,51 @@ class BansifyAccessibilityService : AccessibilityService() {
     @Volatile
     private var shortcutMap: Map<Int, CustomShortcutBinding> = emptyMap()
 
+    private var overlayManager: GlobalOverlayTaskbarManager? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         isServiceRunning = true
+        activeInstance = this
+
+        val mgr = GlobalOverlayTaskbarManager(
+            context = applicationContext,
+            onGoHome = { goHomeImmediately() }
+        )
+        overlayManager = mgr
+        mgr.setExternalAppActive(!launcherInForeground)
+
         val store = SettingsDataStore(applicationContext)
         serviceScope.launch {
             store.settingsFlow.collect { settings ->
                 shortcutMap = settings.customShortcuts.associateBy { it.keyCode }
+                mgr.updateSettings(settings)
             }
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Key-event service only; no window content inspection or tracking.
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg.isBlank()) return
+
+        // Ignore SystemUI panels, transient dialogs, and on-screen keyboards
+        if (pkg == "com.android.systemui" ||
+            pkg == "android" ||
+            pkg.contains("inputmethod", ignoreCase = true) ||
+            pkg.contains("keyboard", ignoreCase = true)
+        ) {
+            return
+        }
+
+        if (pkg == applicationContext.packageName) {
+            launcherInForeground = true
+            overlayManager?.setExternalAppActive(false)
+        } else {
+            launcherInForeground = false
+            LastAppTracker.recordForegroundPackage(applicationContext, pkg)
+            overlayManager?.setExternalAppActive(true)
+        }
     }
 
     override fun onInterrupt() {
@@ -58,6 +92,9 @@ class BansifyAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        if (activeInstance === this) activeInstance = null
+        overlayManager?.destroy()
+        overlayManager = null
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -77,8 +114,17 @@ class BansifyAccessibilityService : AccessibilityService() {
             return true
         }
 
-        // 2. Global Custom Function-Key Shortcuts (F2–F12, unmodified so Alt+F4 still closes windows)
         val hasModifiers = event.isAltPressed || event.isCtrlPressed || event.isMetaPressed || event.isShiftPressed
+
+        // 2. Global F1 (Fixed System Key): Instantly return to Bansify Home Desktop from any app
+        if (!hasModifiers && code == KeyEvent.KEYCODE_F1) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                goHomeImmediately()
+            }
+            return true
+        }
+
+        // 3. Global Custom Function-Key Shortcuts (F2–F12, unmodified so Alt+F4 still closes windows)
         if (!hasModifiers && code in KeyEvent.KEYCODE_F2..KeyEvent.KEYCODE_F12) {
             val binding = shortcutMap[code]
             if (binding != null) {
@@ -92,6 +138,19 @@ class BansifyAccessibilityService : AccessibilityService() {
         return super.onKeyEvent(event)
     }
 
+    private fun goHomeImmediately() {
+        runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+            putExtra(EXTRA_GO_HOME, true)
+        }
+        runCatching { startActivity(intent) }
+    }
+
     private fun launchShortcutGlobally(binding: CustomShortcutBinding) {
         when (binding.targetType) {
             ShortcutTargetType.ANDROID_APP -> {
@@ -100,7 +159,11 @@ class BansifyAccessibilityService : AccessibilityService() {
             ShortcutTargetType.SYSTEM,
             ShortcutTargetType.WEB_APP -> {
                 val intent = Intent(applicationContext, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    )
                     putExtra(EXTRA_SHORTCUT_TYPE, binding.targetType.name)
                     putExtra(EXTRA_SHORTCUT_TARGET, binding.targetId)
                 }
@@ -112,13 +175,32 @@ class BansifyAccessibilityService : AccessibilityService() {
     companion object {
         const val EXTRA_SHORTCUT_TYPE = "com.bansify.computer.EXTRA_SHORTCUT_TYPE"
         const val EXTRA_SHORTCUT_TARGET = "com.bansify.computer.EXTRA_SHORTCUT_TARGET"
+        const val EXTRA_GO_HOME = "com.bansify.computer.EXTRA_GO_HOME"
+        const val EXTRA_OPEN_START_MENU = "com.bansify.computer.EXTRA_OPEN_START_MENU"
+        const val EXTRA_OPEN_START_SEARCH = "com.bansify.computer.EXTRA_OPEN_START_SEARCH"
+        const val EXTRA_OPEN_QUICK_SETTINGS = "com.bansify.computer.EXTRA_OPEN_QUICK_SETTINGS"
 
         @Volatile
         var isServiceRunning: Boolean = false
             private set
 
+        @Volatile
+        private var launcherInForeground: Boolean = true
+
+        @Volatile
+        private var activeInstance: BansifyAccessibilityService? = null
+
         private val _volumeKeyEvents = MutableSharedFlow<Long>(extraBufferCapacity = 8)
         val volumeKeyEvents: SharedFlow<Long> = _volumeKeyEvents.asSharedFlow()
+
+        fun setLauncherInForeground(inForeground: Boolean) {
+            launcherInForeground = inForeground
+            activeInstance?.overlayManager?.setExternalAppActive(!inForeground)
+        }
+
+        fun updateOverlayBrightness(percent: Int) {
+            activeInstance?.overlayManager?.updateBrightness(percent)
+        }
 
         /**
          * Adjusts TV / Set-Top Box media volume reliably using AudioManager.
@@ -155,7 +237,6 @@ class BansifyAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // If STREAM_MUSIC didn't move (e.g. HDMI-CEC / fixed volume box), also try suggested stream
             if (audio.isVolumeFixed) {
                 runCatching {
                     audio.adjustSuggestedStreamVolume(

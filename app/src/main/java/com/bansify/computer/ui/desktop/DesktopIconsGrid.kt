@@ -113,8 +113,7 @@ private data class DesktopShortcutItem(
     val label: String,
     val kind: AppKind?,
     val webApp: InstalledWebAppEntity? = null,
-    val androidPackage: String? = null,
-    val androidIcon: Drawable? = null
+    val androidPackage: String? = null
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -218,8 +217,7 @@ fun DesktopIconsLayer(
                                 id = "and_${pinned.packageName}",
                                 label = live?.label ?: pinned.label,
                                 kind = null,
-                                androidPackage = pinned.packageName,
-                                androidIcon = live?.icon
+                                androidPackage = pinned.packageName
                             )
                         )
                     }
@@ -231,8 +229,7 @@ fun DesktopIconsLayer(
                             id = "and_${app.packageName}",
                             label = app.label,
                             kind = null,
-                            androidPackage = app.packageName,
-                            androidIcon = app.icon
+                            androidPackage = app.packageName
                         )
                     )
                 }
@@ -765,7 +762,7 @@ private fun DraggableDesktopShortcutTile(
         ) {
             if (item.androidPackage != null) {
                 AndroidDrawableIcon(
-                    drawable = item.androidIcon,
+                    packageName = item.androidPackage,
                     contentDescription = item.label,
                     size = iconDp.dp
                 )
@@ -1002,7 +999,7 @@ private fun DesktopItemPropertiesDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (item.androidPackage != null) {
-                    AndroidDrawableIcon(item.androidIcon, item.label, size = 34.dp)
+                    AndroidDrawableIcon(item.androidPackage, item.label, size = 34.dp)
                 } else if (item.kind != null) {
                     SystemAppIconBadge(
                         kind = item.kind,

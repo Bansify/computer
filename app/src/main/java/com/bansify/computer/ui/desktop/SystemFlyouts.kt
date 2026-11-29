@@ -26,6 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlignHorizontalCenter
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothDisabled
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Key
@@ -40,6 +44,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,10 +55,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,25 +69,42 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.bansify.computer.data.repository.ConnectivityController
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.SystemNotification
 import com.bansify.computer.model.SystemTelemetry
+import com.bansify.computer.service.SystemPermissionsHelper
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+private enum class QuickSettingsSubPage {
+    MAIN,
+    WIFI,
+    BLUETOOTH
+}
+
 @Composable
 fun QuickSettingsFlyout(
     settings: DesktopSettings,
     telemetry: SystemTelemetry,
+    connectivityController: ConnectivityController,
     onToggleTheme: () -> Unit,
     onToggleNightLight: () -> Unit,
     onToggleCenterTaskbar: () -> Unit,
@@ -92,13 +112,25 @@ fun QuickSettingsFlyout(
     onToggleDesktopWidgets: () -> Unit,
     onToggleAdBlocker: () -> Unit,
     onSetVolume: (Int) -> Unit,
+    onSetBrightness: (Int) -> Unit,
+    onOpenWriteSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAndroidSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var subPage by remember { mutableStateOf(QuickSettingsSubPage.MAIN) }
+    val wifiState by connectivityController.wifiState.collectAsStateWithLifecycle()
+    val btState by connectivityController.bluetoothState.collectAsStateWithLifecycle()
+
+    DisposableEffect(connectivityController) {
+        connectivityController.startObserving()
+        onDispose { connectivityController.stopObserving() }
+    }
+
     Surface(
         modifier = modifier
-            .width(348.dp)
+            .width(368.dp)
             .fluentAcrylicSurface(
                 shape = RoundedCornerShape(14.dp),
                 baseColor = MaterialTheme.colorScheme.surface,
@@ -115,94 +147,238 @@ fun QuickSettingsFlyout(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickTile(
-                    icon = Icons.Rounded.Wifi,
-                    label = telemetry.networkLabel,
-                    active = telemetry.isWifiConnected,
-                    onClick = onOpenAndroidSettings,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickTile(
-                    icon = if (settings.darkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                    label = if (settings.darkTheme) "Dark Mode" else "Light Mode",
-                    active = settings.darkTheme,
-                    onClick = onToggleTheme,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickTile(
-                    icon = Icons.Rounded.WbTwilight,
-                    label = "Night Light",
-                    active = settings.nightLight,
-                    onClick = onToggleNightLight,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuickTile(
-                    icon = Icons.Rounded.AlignHorizontalCenter,
-                    label = if (settings.autoHideTaskbar) "Auto-Hide" else "Dock Fixed",
-                    active = settings.autoHideTaskbar,
-                    onClick = onToggleAutoHideTaskbar,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickTile(
-                    icon = Icons.Rounded.Mouse,
-                    label = if (settings.showDesktopWidgets) "Widgets ON" else "Widgets OFF",
-                    active = settings.showDesktopWidgets,
-                    onClick = onToggleDesktopWidgets,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickTile(
-                    icon = Icons.Rounded.Settings,
-                    label = if (settings.adBlockerEnabled) "AdBlock ON" else "AdBlock OFF",
-                    active = settings.adBlockerEnabled,
-                    onClick = onToggleAdBlocker,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Real Device Volume Slider
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(Icons.Rounded.VolumeUp, contentDescription = "System Volume", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                Slider(
-                    value = telemetry.volumePercent.toFloat(),
-                    onValueChange = { onSetVolume(it.toInt()) },
-                    valueRange = 0f..100f,
-                    modifier = Modifier.weight(1f)
-                )
-                Text("${telemetry.volumePercent}%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(34.dp), textAlign = TextAlign.End)
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text("${telemetry.batteryPercent}%", style = MaterialTheme.typography.labelMedium)
+            when (subPage) {
+                QuickSettingsSubPage.WIFI -> {
+                    WifiDetailPanel(
+                        controller = connectivityController,
+                        onBack = { subPage = QuickSettingsSubPage.MAIN }
+                    )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text("RAM ${telemetry.ramPercent}%", style = MaterialTheme.typography.labelMedium)
+                QuickSettingsSubPage.BLUETOOTH -> {
+                    BluetoothDetailPanel(
+                        controller = connectivityController,
+                        onBack = { subPage = QuickSettingsSubPage.MAIN }
+                    )
+                }
+                QuickSettingsSubPage.MAIN -> {
+                    // Row 1: Real Working Wi-Fi & Bluetooth Split Tiles (Toggle + Drill-Down Details)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SplitQuickTile(
+                            icon = if (wifiState.isConnected || wifiState.isEnabled) Icons.Rounded.Wifi else Icons.Rounded.WifiOff,
+                            label = when {
+                                wifiState.isEthernet -> "Ethernet"
+                                wifiState.connectedSsid.isNotBlank() -> wifiState.connectedSsid
+                                wifiState.isEnabled -> "Wi-Fi On"
+                                else -> "Wi-Fi Off"
+                            },
+                            active = wifiState.isEnabled || wifiState.isEthernet,
+                            onPrimaryClick = { connectivityController.toggleWifi(!wifiState.isEnabled) },
+                            onDetailClick = { subPage = QuickSettingsSubPage.WIFI },
+                            primaryTag = "quick_wifi_toggle",
+                            detailTag = "quick_wifi_details",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SplitQuickTile(
+                            icon = if (btState.isEnabled) Icons.Rounded.Bluetooth else Icons.Rounded.BluetoothDisabled,
+                            label = when {
+                                !btState.isSupported -> "No BT"
+                                btState.isEnabled && btState.pairedDevices.any { it.isConnected } ->
+                                    "BT (${btState.pairedDevices.count { it.isConnected }})"
+                                btState.isEnabled -> "Bluetooth"
+                                else -> "BT Off"
+                            },
+                            active = btState.isEnabled,
+                            onPrimaryClick = {
+                                if (SystemPermissionsHelper.hasBluetoothConnectPermission(context)) {
+                                    connectivityController.toggleBluetooth(!btState.isEnabled)
+                                } else {
+                                    subPage = QuickSettingsSubPage.BLUETOOTH
+                                }
+                            },
+                            onDetailClick = { subPage = QuickSettingsSubPage.BLUETOOTH },
+                            primaryTag = "quick_bt_toggle",
+                            detailTag = "quick_bt_details",
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    TextButton(onClick = onOpenSettings) { Text("All Settings") }
+
+                    // Row 2: Display & Desktop Quick Tiles
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        QuickTile(
+                            icon = Icons.Rounded.WbTwilight,
+                            label = "Night Light",
+                            active = settings.nightLight,
+                            onClick = onToggleNightLight,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickTile(
+                            icon = Icons.Rounded.AlignHorizontalCenter,
+                            label = if (settings.autoHideTaskbar) "Auto-Hide" else "Dock Fixed",
+                            active = settings.autoHideTaskbar,
+                            onClick = onToggleAutoHideTaskbar,
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickTile(
+                            icon = Icons.Rounded.Mouse,
+                            label = if (settings.showDesktopWidgets) "Widgets ON" else "Widgets OFF",
+                            active = settings.showDesktopWidgets,
+                            onClick = onToggleDesktopWidgets,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Real Device Volume Slider
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.VolumeUp,
+                            contentDescription = "System Volume",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Slider(
+                            value = telemetry.volumePercent.toFloat(),
+                            onValueChange = { onSetVolume(it.toInt()) },
+                            valueRange = 0f..100f,
+                            modifier = Modifier.weight(1f).testTag("quick_volume_slider")
+                        )
+                        Text(
+                            "${telemetry.volumePercent}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.width(38.dp),
+                            textAlign = TextAlign.End
+                        )
+                    }
+
+                    // Real System & Launcher Brightness Slider
+                    val canWriteSys = SystemPermissionsHelper.canWriteSystemSettings(context)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Brightness6,
+                            contentDescription = "Screen Brightness",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clickable { if (!canWriteSys) onOpenWriteSettings() }
+                        )
+                        Slider(
+                            value = settings.brightnessPercent.toFloat(),
+                            onValueChange = { onSetBrightness(it.toInt()) },
+                            valueRange = 15f..100f,
+                            modifier = Modifier.weight(1f).testTag("quick_brightness_slider")
+                        )
+                        Text(
+                            "${settings.brightnessPercent}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.width(38.dp),
+                            textAlign = TextAlign.End
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text("${telemetry.batteryPercent}%", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("RAM ${telemetry.ramPercent}%", style = MaterialTheme.typography.labelMedium)
+                            }
+                            TextButton(onClick = onOpenSettings) { Text("All Settings") }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SplitQuickTile(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onPrimaryClick: () -> Unit,
+    onDetailClick: () -> Unit,
+    primaryTag: String,
+    detailTag: String,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (active) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+    val contentColor = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+
+    Row(
+        modifier = modifier
+            .height(50.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bgColor),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onPrimaryClick)
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .testTag(primaryTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(26.dp)
+                .background(contentColor.copy(alpha = 0.25f))
+        )
+        Box(
+            modifier = Modifier
+                .width(34.dp)
+                .height(50.dp)
+                .clickable(onClick = onDetailClick)
+                .testTag(detailTag),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "$label details",
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -230,13 +406,13 @@ private fun QuickTile(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            tint = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(20.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
     }
@@ -452,14 +628,17 @@ fun WindowsLockScreen(
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
         val tf = SimpleDateFormat("HH:mm", Locale.getDefault())
         val df = SimpleDateFormat("EEEE, MMMM d", Locale.getDefault())
-        while (true) {
-            val now = Date()
-            timeText = tf.format(now)
-            dateText = df.format(now)
-            delay(5000L)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = Date()
+                timeText = tf.format(now)
+                dateText = df.format(now)
+                delay(5000L)
+            }
         }
     }
 
@@ -476,25 +655,29 @@ fun WindowsLockScreen(
         }
     }
 
+    val wallpaperBitmap = rememberScreenWallpaperBitmap(wallpaperRes)
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(Color(0xFF171717))
             .clickable {
                 if (!showSignInPrompt) showSignInPrompt = true
             }
             .testTag("windows_lock_screen")
     ) {
-        Image(
-            painter = painterResource(id = wallpaperRes),
-            contentDescription = "Lock screen wallpaper",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .optionalWallpaperBlur(
-                    radius = if (showSignInPrompt) 22.dp else 0.dp,
-                    enabled = acrylicEnabled
-                )
-        )
+        if (wallpaperBitmap != null) {
+            Image(
+                bitmap = wallpaperBitmap,
+                contentDescription = "Lock screen wallpaper",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .optionalWallpaperBlur(
+                        radius = if (showSignInPrompt) 22.dp else 0.dp,
+                        enabled = acrylicEnabled
+                    )
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

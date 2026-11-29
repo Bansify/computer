@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.bansify.computer.data.local.InstalledWebAppEntity
 import com.bansify.computer.model.AppKind
 import com.bansify.computer.model.DesktopSettings
@@ -117,6 +120,7 @@ fun WindowsTaskbar(
     onQuickSettingsClick: () -> Unit,
     onNotificationClick: () -> Unit,
     onShowDesktopClick: () -> Unit,
+    lastExternalAppLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     var timeText by remember { mutableStateOf("") }
@@ -124,16 +128,19 @@ fun WindowsTaskbar(
     var isEvening by remember { mutableStateOf(false) }
     var showTrayOverflow by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
         val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
         val dateFmt = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
-        while (true) {
-            val now = Date()
-            timeText = timeFmt.format(now)
-            dateText = dateFmt.format(now)
-            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            isEvening = hour < 6 || hour >= 18
-            delay(5000L)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = Date()
+                timeText = timeFmt.format(now)
+                dateText = dateFmt.format(now)
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                isEvening = hour < 6 || hour >= 18
+                delay(5000L)
+            }
         }
     }
 
@@ -172,7 +179,7 @@ fun WindowsTaskbar(
             .border(width = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
             .navigationBarsPadding()
             .height(barHeightDp.dp)
-            .padding(horizontal = 10.dp),
+            .padding(start = 10.dp, end = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -403,7 +410,7 @@ fun WindowsTaskbar(
                     onUnpinFromTaskbar = { onUnpinAndroidApp(androidApp.packageName, androidApp.label) },
                     testTag = "taskbar_android_${androidApp.packageName}"
                 ) {
-                    AndroidDrawableIcon(drawable = androidApp.icon, contentDescription = androidApp.label, size = appIconSize)
+                    AndroidDrawableIcon(packageName = androidApp.packageName, contentDescription = androidApp.label, size = appIconSize)
                 }
             }
 
@@ -443,6 +450,7 @@ fun WindowsTaskbar(
 
         // Zone 3: Right System Tray with Hidden Icons Chevron (^), Clipboard, Quick Settings, Clock & Show Desktop
         Row(
+            modifier = Modifier.fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -584,19 +592,30 @@ fun WindowsTaskbar(
                 }
             }
 
-            // Show Desktop Sliver
-            WindowsTooltipAnchor(tooltip = "Show Desktop (Win+D)") {
+            // Flush Bottom-Right Corner Switch Zone (slam mouse to bottom-right corner to toggle Home <-> Last App)
+            val cornerTooltip = if (!lastExternalAppLabel.isNullOrBlank()) {
+                "Switch Home ↔ $lastExternalAppLabel"
+            } else {
+                "Switch Home ↔ Last App"
+            }
+            WindowsTooltipAnchor(tooltip = cornerTooltip) {
                 Box(
                     modifier = Modifier
-                        .padding(start = 2.dp)
-                        .width(8.dp)
-                        .fillMaxHeight(0.7f)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                        .desktopHover(RoundedCornerShape(4.dp), MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                        .width(26.dp)
+                        .fillMaxHeight()
+                        .desktopHover(RoundedCornerShape(0.dp), MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                         .clickable(onClick = onShowDesktopClick)
-                        .testTag("taskbar_show_desktop")
-                )
+                        .testTag("taskbar_show_desktop"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight(0.62f)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    )
+                }
             }
         }
     }

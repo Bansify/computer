@@ -59,11 +59,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.bansify.computer.data.repository.ExplorerItem
 import com.bansify.computer.data.repository.FileSystemManager
 import com.bansify.computer.ui.theme.JetBrainsMonoFontFamily
@@ -207,9 +209,19 @@ private fun PhotoViewerPane(file: File) {
     var scale by remember(file) { mutableFloatStateOf(1f) }
     var rotation by remember(file) { mutableFloatStateOf(0f) }
 
+    val context = LocalContext.current
+    val photoRequest = remember(file.absolutePath) {
+        ImageRequest.Builder(context)
+            .data(file)
+            .size(1920, 1080)
+            .allowRgb565(true)
+            .crossfade(false)
+            .build()
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF161616))) {
         AsyncImage(
-            model = file,
+            model = photoRequest,
             contentDescription = file.name,
             contentScale = ContentScale.Fit,
             modifier = Modifier

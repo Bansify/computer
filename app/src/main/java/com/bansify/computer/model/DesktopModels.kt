@@ -1,7 +1,5 @@
 package com.bansify.computer.model
 
-import android.graphics.drawable.Drawable
-
 enum class AppKind {
     BANSIFY_STORE,
     BANSIFY_BROWSER,
@@ -84,7 +82,6 @@ data class StoreCatalogApp(
 data class InstalledAndroidApp(
     val packageName: String,
     val label: String,
-    val icon: Drawable?,
     val isTvApp: Boolean
 )
 
@@ -191,6 +188,8 @@ data class DesktopSettings(
     val desktopAlarmLabel: String = "Desktop Alarm",
     val desktopAlarmEnabled: Boolean = false,
     val nightLight: Boolean = false,
+    val brightnessPercent: Int = 100,
+    val overlayTaskbarInAppsEnabled: Boolean = true,
     val overscanPaddingDp: Int = 0,
     val uiScalePercent: Int = 100,
     val screensaverMinutes: Int = 5, // 0 = Off
@@ -215,5 +214,10 @@ data class SystemTelemetry(
     val isCharging: Boolean = true,
     val isWifiConnected: Boolean = true,
     val networkLabel: String = "Connected",
-    val volumePercent: Int = 60
+    val wifiSsid: String = "",
+    val wifiSignalLevel: Int = 0,
+    val isBluetoothEnabled: Boolean = false,
+    val connectedBluetoothCount: Int = 0,
+    val volumePercent: Int = 60,
+    val brightnessPercent: Int = 100
 )

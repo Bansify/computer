@@ -253,7 +253,7 @@ fun StartMenuOverlay(
                                         .padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    AndroidDrawableIcon(drawable = app.icon, contentDescription = app.label, size = 34.dp)
+                                    AndroidDrawableIcon(packageName = app.packageName, contentDescription = app.label, size = 34.dp)
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(app.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -326,7 +326,7 @@ fun StartMenuOverlay(
                                             .padding(horizontal = 20.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        AndroidDrawableIcon(androidApp.icon, androidApp.label, size = 28.dp)
+                                        AndroidDrawableIcon(androidApp.packageName, androidApp.label, size = 28.dp)
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
                                             androidApp.label,

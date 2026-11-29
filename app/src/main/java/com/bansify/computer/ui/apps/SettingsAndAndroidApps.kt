@@ -33,13 +33,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
@@ -76,7 +80,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,11 +102,14 @@ import com.bansify.computer.model.WallpaperOption
 import com.bansify.computer.model.WorkspacePreset
 import com.bansify.computer.model.shortcutKeyLabel
 import com.bansify.computer.service.BansifyAccessibilityService
+import com.bansify.computer.service.SystemPermissionsHelper
 import com.bansify.computer.ui.desktop.AndroidDrawableIcon
 import com.bansify.computer.ui.desktop.BansifyLogoIcon
 import com.bansify.computer.ui.desktop.SystemAppIconBadge
+import com.bansify.computer.ui.desktop.WallpaperBitmapCache
 import com.bansify.computer.ui.desktop.WebAppIconBadge
 import com.bansify.computer.ui.desktop.desktopHover
+import com.bansify.computer.ui.desktop.rememberWallpaperPreviewBitmap
 import com.bansify.computer.ui.theme.AccentPreset
 import com.bansify.computer.ui.theme.WinSuccessGreen
 import com.bansify.computer.ui.theme.WinWarningAmber
@@ -157,11 +163,19 @@ fun SettingsApp(
     onUninstallWebApp: (String, String) -> Unit,
     onSetCustomShortcut: (CustomShortcutBinding) -> Unit,
     onClearCustomShortcut: (Int) -> Unit,
+    onToggleOverlayTaskbarInApps: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenOverlaySettings: () -> Unit,
+    onOpenAllFilesSettings: () -> Unit,
+    onOpenWriteSettings: () -> Unit,
     onOpenHomeLauncherSettings: () -> Unit,
     onOpenAndroidSettings: () -> Unit
 ) {
     var section by remember { mutableStateOf(SettingsSection.PERSONALIZATION) }
+
+    DisposableEffect(Unit) {
+        onDispose { WallpaperBitmapCache.clearPreviews() }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         val compactSidebar = maxWidth < 600.dp
@@ -270,12 +284,22 @@ fun SettingsApp(
                                     .clickable { onSelectWallpaper(wp) }
                                     .testTag("settings_wallpaper_${wp.id}")
                             ) {
-                                Image(
-                                    painter = painterResource(id = wallpaperDrawableFor(wp)),
-                                    contentDescription = wp.label,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxWidth().height(84.dp)
-                                )
+                                val previewBitmap = rememberWallpaperPreviewBitmap(wallpaperDrawableFor(wp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(84.dp)
+                                        .background(Color(0xFF1A1A1A))
+                                ) {
+                                    if (previewBitmap != null) {
+                                        Image(
+                                            bitmap = previewBitmap,
+                                            contentDescription = wp.label,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = wp.label,
                                     style = MaterialTheme.typography.labelSmall,
@@ -721,8 +745,124 @@ fun SettingsApp(
                 }
 
                 SettingsSection.SYSTEM -> {
+                    val context = LocalContext.current
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    var accessibilityGranted by remember {
+                        mutableStateOf(BansifyAccessibilityService.isAccessibilityServiceEnabled(context))
+                    }
+                    var overlayGranted by remember {
+                        mutableStateOf(SystemPermissionsHelper.canDrawOverlays(context))
+                    }
+                    var allFilesGranted by remember {
+                        mutableStateOf(SystemPermissionsHelper.hasAllFilesAccess(context))
+                    }
+                    var writeSettingsGranted by remember {
+                        mutableStateOf(SystemPermissionsHelper.canWriteSystemSettings(context))
+                    }
+
+                    fun refreshPermissions() {
+                        accessibilityGranted = BansifyAccessibilityService.isAccessibilityServiceEnabled(context)
+                        overlayGranted = SystemPermissionsHelper.canDrawOverlays(context)
+                        allFilesGranted = SystemPermissionsHelper.hasAllFilesAccess(context)
+                        writeSettingsGranted = SystemPermissionsHelper.canWriteSystemSettings(context)
+                    }
+
+                    DisposableEffect(lifecycleOwner, context) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                refreshPermissions()
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+
                     var userDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
                     var pcDraft by remember(settings.computerName) { mutableStateOf(settings.computerName) }
+
+                    // 1. Launcher Special Permissions & Overlay Taskbar Hub
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Launcher Permissions & Floating Taskbar",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        "Grant Android special permissions to enable the 2-second auto-hide taskbar inside other apps, full Device Storage access, global F1–F12 keys, and hardware brightness.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(onClick = { refreshPermissions() }) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Recheck")
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            PermissionControlRow(
+                                icon = Icons.Rounded.Layers,
+                                title = "Display Over Other Apps",
+                                subtitle = "Shows the subtle bottom handle pill & 2-second auto-hide taskbar over fullscreen Android apps.",
+                                granted = overlayGranted,
+                                buttonTag = "settings_permission_overlay",
+                                onManageClick = onOpenOverlaySettings
+                            )
+
+                            SettingsToggleRow(
+                                title = "Auto-Hide Taskbar Inside Other Android Apps (2s)",
+                                subtitle = "Hover the bottom edge line inside any Android app to reveal taskbar; auto-hides after 2 seconds.",
+                                checked = settings.overlayTaskbarInAppsEnabled,
+                                onToggle = onToggleOverlayTaskbarInApps
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            PermissionControlRow(
+                                icon = Icons.Rounded.FolderOpen,
+                                title = "All Files Device Storage Access",
+                                subtitle = "Lets File Explorer browse, read, and manage all folders on internal Android storage (/storage/emulated/0).",
+                                granted = allFilesGranted,
+                                buttonTag = "settings_permission_all_files",
+                                onManageClick = onOpenAllFilesSettings
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            PermissionControlRow(
+                                icon = Icons.Rounded.AccessibilityNew,
+                                title = "Bansify Accessibility Service",
+                                subtitle = "Enables global F1 (Home), F2–F12 app shortcuts, Android TV keyboard volume, and Home ↔ Last App tracking.",
+                                granted = accessibilityGranted,
+                                buttonTag = "settings_permission_accessibility",
+                                onManageClick = onOpenAccessibilitySettings
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            PermissionControlRow(
+                                icon = Icons.Rounded.Brightness6,
+                                title = "Modify System Settings (Brightness)",
+                                subtitle = "Allows Quick Settings brightness slider to adjust real Android hardware brightness (with TV dimmer fallback).",
+                                granted = writeSettingsGranted,
+                                buttonTag = "settings_permission_write_settings",
+                                onManageClick = onOpenWriteSettings
+                            )
+                        }
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -732,7 +872,7 @@ fun SettingsApp(
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Default Android / Smart TV Launcher", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                             Text(
-                                "Set Bansify Computer as your default Home Launcher so pressing the Home key always returns to your Windows desktop.",
+                                "Set Bansify Computer as your default Home Launcher so pressing the Home key or F1 always returns to your desktop.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -908,7 +1048,7 @@ fun SettingsApp(
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                                         )
                                         Text(
-                                            text = "Required for keyboard Volume Up/Down/Mute on Android TV & global F2–F12 shortcuts inside any app.",
+                                            text = "Required for global F1 (Instant Home), keyboard Volume Up/Down/Mute on Android TV, global F2–F12 shortcuts, and the 2s auto-hide overlay taskbar.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -950,13 +1090,14 @@ fun SettingsApp(
                         }
                     }
 
-                    // 2. Custom App Shortcuts (F2–F12) Mapper
+                    // 2. Function Key Shortcuts (F1 System Fixed + F2–F12 Custom Mapper)
                     Text(
-                        text = "Custom App Shortcuts (F2–F12)",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        text = "Function Key Shortcuts (F1 Fixed • F2–F12 Custom)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Assign any Bansify app, installed Web App, or Android app to a Function key (e.g. press F10 anywhere to launch your chosen app). F1 (Start) and Alt+F4 (Close Window) stay reserved.",
+                        text = "F1 is permanently fixed to instantly return to Bansify Home Desktop from inside any app. Assign F2–F12 to launch any Bansify app, Web App, or Android app globally. Alt+F4 stays reserved to close windows.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -965,6 +1106,78 @@ fun SettingsApp(
                         settings.customShortcuts.associateBy { it.keyCode }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Permanently locked F1 -> Home Desktop row (non-editable)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .testTag("shortcut_fixed_f1")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.width(52.dp)
+                                ) {
+                                    Text(
+                                        text = "F1",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 6.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Bansify Home Desktop",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Instantly returns to Home from any app (cannot be changed)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "System Fixed",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Fixed",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         ASSIGNABLE_FUNCTION_KEYS.forEach { (keyCode, keyLabel) ->
                             val binding = bindingsByKey[keyCode]
                             Surface(
@@ -1045,7 +1258,9 @@ fun SettingsApp(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                     )
                     val shortcuts = listOf(
-                        "Meta / Windows Key or F1" to "Toggle Start Menu & Search",
+                        "F1 (Global • Fixed)" to "Instantly return to Bansify Home Desktop from any app",
+                        "Meta / Windows Key" to "Toggle Start Menu & Search",
+                        "Bottom-Right Corner Strip" to "Cycle smoothly between Home Desktop ↔ Last Open App",
                         "Volume Up / Down / Mute" to "Adjust Android TV Volume & Show OSD",
                         "F2 – F12" to "Launch Custom Assigned Apps Globally",
                         "Win + R  or  Ctrl + R" to "Open Classic Windows Run Command Dialog",
@@ -1188,7 +1403,7 @@ fun AndroidAppsWindow(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Box {
-                                AndroidDrawableIcon(app.icon, app.label, size = 46.dp)
+                                AndroidDrawableIcon(app.packageName, app.label, size = 46.dp)
                                 if (app.isTvApp) {
                                     Icon(
                                         Icons.Rounded.Tv,
@@ -1501,7 +1716,7 @@ private fun ShortcutAppPickerDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        AndroidDrawableIcon(app.icon, app.label, size = 30.dp)
+                                        AndroidDrawableIcon(app.packageName, app.label, size = 30.dp)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = app.label,
@@ -1531,6 +1746,72 @@ private fun ShortcutAppPickerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun PermissionControlRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    buttonTag: String,
+    onManageClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (granted) WinSuccessGreen else WinWarningAmber,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (granted) WinSuccessGreen.copy(alpha = 0.2f) else WinWarningAmber.copy(alpha = 0.2f)
+                ) {
+                    Text(
+                        text = if (granted) "Granted" else "Not Granted",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (granted) WinSuccessGreen else WinWarningAmber,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (granted) {
+            OutlinedButton(
+                onClick = onManageClick,
+                modifier = Modifier.testTag(buttonTag)
+            ) {
+                Text("Manage")
+            }
+        } else {
+            Button(
+                onClick = onManageClick,
+                modifier = Modifier.testTag(buttonTag)
+            ) {
+                Text("Grant")
+            }
+        }
+    }
 }
 
 fun wallpaperDrawableFor(option: WallpaperOption): Int = when (option) {

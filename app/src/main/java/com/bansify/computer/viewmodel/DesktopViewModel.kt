@@ -100,6 +100,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     val repository = BansifyRepository(database)
     val fileSystemManager = FileSystemManager(application)
     val androidAppsProvider = AndroidAppsProvider(application)
+    val connectivityController = com.bansify.computer.data.repository.ConnectivityController(application)
     private val settingsStore = SettingsDataStore(application)
 
     private val clipboardManager =
@@ -185,6 +186,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private var lastActivityTimestamp = System.currentTimeMillis()
     private var hasLaunchedStartup = false
     private var volumeOsdJob: kotlinx.coroutines.Job? = null
+    private val isForegroundFlow = MutableStateFlow(true)
 
     init {
         viewModelScope.launch { fileSystemManager.ensureDefaultFilesAsync() }
@@ -213,9 +215,115 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
     }
 
+    fun setForegroundActive(active: Boolean) {
+        isForegroundFlow.value = active
+        if (active) {
+            lastActivityTimestamp = System.currentTimeMillis()
+        }
+    }
+
     fun onHomeButtonPressed() {
         registerUserActivity()
         closeAllFlyouts()
+    }
+
+    /**
+     * Fixed F1 Home action: always lands cleanly on Bansify Home Desktop
+     * (minimizing open floating windows & dismissing flyouts) and never bounces back to the last app.
+     */
+    fun goToCleanHomeDesktop() {
+        registerUserActivity()
+        _uiState.update { state ->
+            state.copy(
+                windows = state.windows.map { w ->
+                    if (w.desktopId == state.currentDesktopId) w.copy(isMinimized = true) else w
+                },
+                activeWindowId = null,
+                isStartMenuOpen = false,
+                isSearchFocused = false,
+                isTaskViewOpen = false,
+                isQuickSettingsOpen = false,
+                isNotificationCenterOpen = false,
+                isClipboardOpen = false,
+                isRunDialogOpen = false,
+                isAltTabOpen = false,
+                isPowerModalOpen = false
+            )
+        }
+    }
+
+    fun openStartMenuDirect(focusSearch: Boolean) {
+        registerUserActivity()
+        _uiState.update {
+            it.copy(
+                isStartMenuOpen = true,
+                isSearchFocused = focusSearch,
+                isTaskViewOpen = false,
+                isQuickSettingsOpen = false,
+                isNotificationCenterOpen = false,
+                isClipboardOpen = false,
+                isRunDialogOpen = false,
+                isAltTabOpen = false,
+                isPowerModalOpen = false
+            )
+        }
+    }
+
+    fun openQuickSettingsDirect() {
+        registerUserActivity()
+        _uiState.update {
+            it.copy(
+                isQuickSettingsOpen = true,
+                isStartMenuOpen = false,
+                isTaskViewOpen = false,
+                isNotificationCenterOpen = false,
+                isClipboardOpen = false,
+                isRunDialogOpen = false,
+                isAltTabOpen = false,
+                isPowerModalOpen = false
+            )
+        }
+    }
+
+    /**
+     * Bottom-right corner Home <-> Last App cycle:
+     * - If any internal floating window is visible, minimize all to show Home Desktop.
+     * - If already on clean Home Desktop and an external Android app was previously active,
+     *   switch straight back into that app (so clicking the corner again inside the app cycles back to Home!).
+     * - Otherwise restore minimized internal floating windows if any exist.
+     */
+    fun toggleShowDesktopOrLastApp() {
+        registerUserActivity()
+        val state = _uiState.value
+        val currentWins = state.windows.filter { it.desktopId == state.currentDesktopId }
+        val hasVisibleInternal = currentWins.any { !it.isMinimized }
+        if (hasVisibleInternal) {
+            goToCleanHomeDesktop()
+            return
+        }
+
+        val lastExternalPkg = com.bansify.computer.service.LastAppTracker.lastExternalPackage.value
+        if (!lastExternalPkg.isNullOrBlank()) {
+            closeAllFlyouts()
+            val launched = androidAppsProvider.launchApp(lastExternalPkg)
+            if (launched) return
+        }
+
+        if (currentWins.isNotEmpty()) {
+            _uiState.update { s ->
+                s.copy(
+                    windows = s.windows.map { w ->
+                        if (w.desktopId == s.currentDesktopId) w.copy(isMinimized = false) else w
+                    },
+                    activeWindowId = currentWins.maxByOrNull { it.zIndex }?.id,
+                    isStartMenuOpen = false,
+                    isQuickSettingsOpen = false,
+                    isNotificationCenterOpen = false,
+                    isTaskViewOpen = false,
+                    isClipboardOpen = false
+                )
+            }
+        }
     }
 
     fun registerUserActivity() {
@@ -228,7 +336,12 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private fun startScreensaverWatcher() {
         viewModelScope.launch {
             while (isActive) {
+                if (!isForegroundFlow.value) {
+                    isForegroundFlow.first { it }
+                    continue
+                }
                 delay(10_000L)
+                if (!isForegroundFlow.value) continue
                 val minutes = settings.value.screensaverMinutes
                 if (minutes > 0 && !_uiState.value.isScreensaverActive && !_uiState.value.isLockScreenVisible) {
                     val idleMs = System.currentTimeMillis() - lastActivityTimestamp
@@ -267,6 +380,10 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private fun startTelemetryPolling() {
         viewModelScope.launch {
             while (isActive) {
+                if (!isForegroundFlow.value) {
+                    isForegroundFlow.first { it }
+                    continue
+                }
                 val snap = withContext(Dispatchers.IO) {
                     runCatching { collectTelemetry() }.getOrDefault(_telemetry.value)
                 }
@@ -275,7 +392,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     val updatedHist = (state.ramHistory + (snap.ramPercent / 100f)).takeLast(24)
                     state.copy(ramHistory = updatedHist)
                 }
-                delay(3000L)
+                delay(4000L)
             }
         }
     }
@@ -337,6 +454,17 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             volPct = ((curVol * 100) / maxVol).coerceIn(0, 100)
         }
 
+        connectivityController.refreshWifiStatus()
+        connectivityController.refreshBluetoothStatus()
+        val wifiInfo = connectivityController.wifiState.value
+        val btInfo = connectivityController.bluetoothState.value
+
+        val effectiveNetLabel = when {
+            wifiInfo.isEthernet -> "Ethernet"
+            wifiInfo.isConnected && wifiInfo.connectedSsid.isNotBlank() -> wifiInfo.connectedSsid
+            else -> netLabel
+        }
+
         return SystemTelemetry(
             ramUsedMb = usedMb,
             ramTotalMb = totalMb,
@@ -347,8 +475,13 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             batteryPercent = batteryPct,
             isCharging = charging,
             isWifiConnected = netConnected,
-            networkLabel = netLabel,
-            volumePercent = volPct
+            networkLabel = effectiveNetLabel,
+            wifiSsid = wifiInfo.connectedSsid,
+            wifiSignalLevel = wifiInfo.signalLevel,
+            isBluetoothEnabled = btInfo.isEnabled,
+            connectedBluetoothCount = btInfo.pairedDevices.count { it.isConnected },
+            volumePercent = volPct,
+            brightnessPercent = settings.value.brightnessPercent
         )
     }
 
@@ -1534,10 +1667,46 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setBrightnessPercent(percent: Int) {
+        val clamped = percent.coerceIn(15, 100)
+        val ctx = getApplication<Application>()
+        com.bansify.computer.service.SystemPermissionsHelper.writeSystemBrightnessPercent(ctx, clamped)
+        BansifyAccessibilityService.updateOverlayBrightness(clamped)
+        _telemetry.update { it.copy(brightnessPercent = clamped) }
+        updateSettings { it.copy(brightnessPercent = clamped) }
+    }
+
+    fun toggleOverlayTaskbarInApps() {
+        val next = !settings.value.overlayTaskbarInAppsEnabled
+        updateSettings { it.copy(overlayTaskbarInAppsEnabled = next) }
+        showToast(if (next) "Auto-hide taskbar inside Android apps enabled" else "Overlay taskbar disabled")
+    }
+
     fun openAccessibilitySettings() {
         val opened = BansifyAccessibilityService.openAccessibilitySettings(getApplication())
         if (!opened) {
             showToast("Open Android Settings → Accessibility to enable Bansify Service")
+        }
+    }
+
+    fun openOverlayPermissionSettings() {
+        val opened = com.bansify.computer.service.SystemPermissionsHelper.openOverlayPermissionSettings(getApplication())
+        if (!opened) {
+            showToast("Open Android Settings → Display over other apps → Bansify Computer")
+        }
+    }
+
+    fun openAllFilesAccessSettings() {
+        val opened = com.bansify.computer.service.SystemPermissionsHelper.openAllFilesAccessSettings(getApplication())
+        if (!opened) {
+            showToast("Open Android Settings → Apps → Special Access → All files access")
+        }
+    }
+
+    fun openWriteSettingsPermission() {
+        val opened = com.bansify.computer.service.SystemPermissionsHelper.openWriteSettingsPermission(getApplication())
+        if (!opened) {
+            showToast("Open Android Settings → Modify system settings → Bansify Computer")
         }
     }
 
