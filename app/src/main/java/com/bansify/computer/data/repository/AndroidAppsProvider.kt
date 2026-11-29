@@ -86,4 +86,14 @@ class AndroidAppsProvider(private val context: Context) {
             context.startActivity(intent)
         }
     }
+
+    fun openAppInfo(packageName: String) {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = android.net.Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
 }

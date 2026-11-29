@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bansify.computer.model.CustomShortcutBinding
+import com.bansify.computer.model.DEFAULT_PINNED_TASKBAR_SYSTEM_KINDS
 import com.bansify.computer.model.DesktopIconSize
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.ShortcutTargetType
@@ -32,6 +33,18 @@ class SettingsDataStore(private val context: Context) {
         val SHOW_DESKTOP_ICONS = booleanPreferencesKey("show_desktop_icons")
         val SHOW_DESKTOP_WIDGETS = booleanPreferencesKey("show_desktop_widgets")
         val ICON_SIZE_ID = stringPreferencesKey("icon_size_id")
+        val DESKTOP_ICON_SIZE_DP = intPreferencesKey("desktop_icon_size_dp")
+        val DESKTOP_GRID_SPACING_DP = intPreferencesKey("desktop_grid_spacing_dp")
+        val TASKBAR_HEIGHT_DP = intPreferencesKey("taskbar_height_dp")
+        val WIDGET_SCALE_PERCENT = intPreferencesKey("widget_scale_percent")
+        val ALIGN_ICONS_TO_GRID = booleanPreferencesKey("align_icons_to_grid")
+        val LOCK_DESKTOP_ICONS = booleanPreferencesKey("lock_desktop_icons")
+        val PINNED_TASKBAR_SYSTEM_KINDS = stringSetPreferencesKey("pinned_taskbar_system_kinds")
+        val PINNED_TASKBAR_ANDROID_PACKAGES = stringSetPreferencesKey("pinned_taskbar_android_packages")
+        val HIDDEN_DESKTOP_ICON_IDS = stringSetPreferencesKey("hidden_desktop_icon_ids")
+        val DESKTOP_ALARM_TIME = stringPreferencesKey("desktop_alarm_time")
+        val DESKTOP_ALARM_LABEL = stringPreferencesKey("desktop_alarm_label")
+        val DESKTOP_ALARM_ENABLED = booleanPreferencesKey("desktop_alarm_enabled")
         val NIGHT_LIGHT = booleanPreferencesKey("night_light")
         val OVERSCAN_DP = intPreferencesKey("overscan_dp")
         val UI_SCALE_PERCENT = intPreferencesKey("ui_scale_percent")
@@ -66,29 +79,45 @@ class SettingsDataStore(private val context: Context) {
             "${b.keyCode}|${b.targetType.name}|${b.targetId}|$safeLabel"
         }.toSet()
 
-    private fun readSettings(prefs: Preferences): DesktopSettings = DesktopSettings(
-        darkTheme = prefs[Keys.DARK_THEME] ?: true,
-        wallpaperId = prefs[Keys.WALLPAPER_ID] ?: WallpaperOption.BLOOM_DARK.id,
-        accentId = prefs[Keys.ACCENT_ID] ?: "sapphire",
-        centerTaskbar = prefs[Keys.CENTER_TASKBAR] ?: true,
-        autoHideTaskbar = prefs[Keys.AUTO_HIDE_TASKBAR] ?: false,
-        singleClickDesktop = prefs[Keys.SINGLE_CLICK_DESKTOP] ?: true,
-        showDesktopIcons = prefs[Keys.SHOW_DESKTOP_ICONS] ?: true,
-        showDesktopWidgets = prefs[Keys.SHOW_DESKTOP_WIDGETS] ?: true,
-        iconSizeId = prefs[Keys.ICON_SIZE_ID] ?: DesktopIconSize.MEDIUM.id,
-        nightLight = prefs[Keys.NIGHT_LIGHT] ?: false,
-        overscanPaddingDp = prefs[Keys.OVERSCAN_DP] ?: 0,
-        uiScalePercent = prefs[Keys.UI_SCALE_PERCENT] ?: 100,
-        screensaverMinutes = prefs[Keys.SCREENSAVER_MINUTES] ?: 5,
-        adBlockerEnabled = prefs[Keys.AD_BLOCKER_ENABLED] ?: true,
-        startupAppIds = prefs[Keys.STARTUP_APP_IDS] ?: emptySet(),
-        soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS] ?: true,
-        acrylicDepthEnabled = prefs[Keys.ACRYLIC_DEPTH] ?: true,
-        lockPinHash = prefs[Keys.LOCK_PIN_HASH] ?: "",
-        userName = prefs[Keys.USER_NAME] ?: "Bansify User",
-        computerName = prefs[Keys.COMPUTER_NAME] ?: "BANSIFY-PC",
-        customShortcuts = decodeShortcuts(prefs[Keys.CUSTOM_SHORTCUTS])
-    )
+    private fun readSettings(prefs: Preferences): DesktopSettings {
+        val iconSizeId = prefs[Keys.ICON_SIZE_ID] ?: DesktopIconSize.SMALL.id
+        val fallbackIconDp = DesktopIconSize.fromId(iconSizeId).iconDp.toInt()
+        return DesktopSettings(
+            darkTheme = prefs[Keys.DARK_THEME] ?: true,
+            wallpaperId = prefs[Keys.WALLPAPER_ID] ?: WallpaperOption.BLOOM_DARK.id,
+            accentId = prefs[Keys.ACCENT_ID] ?: "sapphire",
+            centerTaskbar = prefs[Keys.CENTER_TASKBAR] ?: true,
+            autoHideTaskbar = prefs[Keys.AUTO_HIDE_TASKBAR] ?: false,
+            singleClickDesktop = prefs[Keys.SINGLE_CLICK_DESKTOP] ?: true,
+            showDesktopIcons = prefs[Keys.SHOW_DESKTOP_ICONS] ?: true,
+            showDesktopWidgets = prefs[Keys.SHOW_DESKTOP_WIDGETS] ?: true,
+            iconSizeId = iconSizeId,
+            desktopIconSizeDp = (prefs[Keys.DESKTOP_ICON_SIZE_DP] ?: fallbackIconDp).coerceIn(34, 84),
+            desktopGridSpacingDp = (prefs[Keys.DESKTOP_GRID_SPACING_DP] ?: 6).coerceIn(2, 24),
+            taskbarHeightDp = (prefs[Keys.TASKBAR_HEIGHT_DP] ?: 54).coerceIn(44, 68),
+            widgetScalePercent = (prefs[Keys.WIDGET_SCALE_PERCENT] ?: 100).coerceIn(80, 130),
+            alignIconsToGrid = prefs[Keys.ALIGN_ICONS_TO_GRID] ?: true,
+            lockDesktopIcons = prefs[Keys.LOCK_DESKTOP_ICONS] ?: false,
+            pinnedTaskbarSystemKinds = prefs[Keys.PINNED_TASKBAR_SYSTEM_KINDS] ?: DEFAULT_PINNED_TASKBAR_SYSTEM_KINDS,
+            pinnedTaskbarAndroidPackages = prefs[Keys.PINNED_TASKBAR_ANDROID_PACKAGES] ?: emptySet(),
+            hiddenDesktopIconIds = prefs[Keys.HIDDEN_DESKTOP_ICON_IDS] ?: emptySet(),
+            desktopAlarmTime = prefs[Keys.DESKTOP_ALARM_TIME] ?: "",
+            desktopAlarmLabel = prefs[Keys.DESKTOP_ALARM_LABEL] ?: "Desktop Alarm",
+            desktopAlarmEnabled = prefs[Keys.DESKTOP_ALARM_ENABLED] ?: false,
+            nightLight = prefs[Keys.NIGHT_LIGHT] ?: false,
+            overscanPaddingDp = prefs[Keys.OVERSCAN_DP] ?: 0,
+            uiScalePercent = prefs[Keys.UI_SCALE_PERCENT] ?: 100,
+            screensaverMinutes = prefs[Keys.SCREENSAVER_MINUTES] ?: 5,
+            adBlockerEnabled = prefs[Keys.AD_BLOCKER_ENABLED] ?: true,
+            startupAppIds = prefs[Keys.STARTUP_APP_IDS] ?: emptySet(),
+            soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS] ?: true,
+            acrylicDepthEnabled = prefs[Keys.ACRYLIC_DEPTH] ?: true,
+            lockPinHash = prefs[Keys.LOCK_PIN_HASH] ?: "",
+            userName = prefs[Keys.USER_NAME] ?: "Bansify User",
+            computerName = prefs[Keys.COMPUTER_NAME] ?: "BANSIFY-PC",
+            customShortcuts = decodeShortcuts(prefs[Keys.CUSTOM_SHORTCUTS])
+        )
+    }
 
     val settingsFlow: Flow<DesktopSettings> = context.bansifySettingsStore.data.map(::readSettings)
 
@@ -104,6 +133,18 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.SHOW_DESKTOP_ICONS] = updated.showDesktopIcons
             prefs[Keys.SHOW_DESKTOP_WIDGETS] = updated.showDesktopWidgets
             prefs[Keys.ICON_SIZE_ID] = updated.iconSizeId
+            prefs[Keys.DESKTOP_ICON_SIZE_DP] = updated.desktopIconSizeDp.coerceIn(34, 84)
+            prefs[Keys.DESKTOP_GRID_SPACING_DP] = updated.desktopGridSpacingDp.coerceIn(2, 24)
+            prefs[Keys.TASKBAR_HEIGHT_DP] = updated.taskbarHeightDp.coerceIn(44, 68)
+            prefs[Keys.WIDGET_SCALE_PERCENT] = updated.widgetScalePercent.coerceIn(80, 130)
+            prefs[Keys.ALIGN_ICONS_TO_GRID] = updated.alignIconsToGrid
+            prefs[Keys.LOCK_DESKTOP_ICONS] = updated.lockDesktopIcons
+            prefs[Keys.PINNED_TASKBAR_SYSTEM_KINDS] = updated.pinnedTaskbarSystemKinds
+            prefs[Keys.PINNED_TASKBAR_ANDROID_PACKAGES] = updated.pinnedTaskbarAndroidPackages
+            prefs[Keys.HIDDEN_DESKTOP_ICON_IDS] = updated.hiddenDesktopIconIds
+            prefs[Keys.DESKTOP_ALARM_TIME] = updated.desktopAlarmTime
+            prefs[Keys.DESKTOP_ALARM_LABEL] = updated.desktopAlarmLabel
+            prefs[Keys.DESKTOP_ALARM_ENABLED] = updated.desktopAlarmEnabled
             prefs[Keys.NIGHT_LIGHT] = updated.nightLight
             prefs[Keys.OVERSCAN_DP] = updated.overscanPaddingDp.coerceIn(0, 48)
             prefs[Keys.UI_SCALE_PERCENT] = updated.uiScalePercent.coerceIn(80, 150)

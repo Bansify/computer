@@ -160,6 +160,14 @@ val ASSIGNABLE_FUNCTION_KEYS: List<Pair<Int, String>> = listOf(
 fun shortcutKeyLabel(keyCode: Int): String =
     ASSIGNABLE_FUNCTION_KEYS.firstOrNull { it.first == keyCode }?.second ?: "Key $keyCode"
 
+val DEFAULT_PINNED_TASKBAR_SYSTEM_KINDS: Set<String> = setOf(
+    AppKind.FILE_EXPLORER.name,
+    AppKind.BANSIFY_BROWSER.name,
+    AppKind.BANSIFY_STORE.name,
+    AppKind.TERMINAL.name,
+    AppKind.SETTINGS.name
+)
+
 data class DesktopSettings(
     val darkTheme: Boolean = true,
     val wallpaperId: String = WallpaperOption.BLOOM_DARK.id,
@@ -169,7 +177,19 @@ data class DesktopSettings(
     val singleClickDesktop: Boolean = true,
     val showDesktopIcons: Boolean = true,
     val showDesktopWidgets: Boolean = true,
-    val iconSizeId: String = DesktopIconSize.MEDIUM.id,
+    val iconSizeId: String = DesktopIconSize.SMALL.id,
+    val desktopIconSizeDp: Int = 46,
+    val desktopGridSpacingDp: Int = 6,
+    val taskbarHeightDp: Int = 54,
+    val widgetScalePercent: Int = 100,
+    val alignIconsToGrid: Boolean = true,
+    val lockDesktopIcons: Boolean = false,
+    val pinnedTaskbarSystemKinds: Set<String> = DEFAULT_PINNED_TASKBAR_SYSTEM_KINDS,
+    val pinnedTaskbarAndroidPackages: Set<String> = emptySet(),
+    val hiddenDesktopIconIds: Set<String> = emptySet(),
+    val desktopAlarmTime: String = "",
+    val desktopAlarmLabel: String = "Desktop Alarm",
+    val desktopAlarmEnabled: Boolean = false,
     val nightLight: Boolean = false,
     val overscanPaddingDp: Int = 0,
     val uiScalePercent: Int = 100,

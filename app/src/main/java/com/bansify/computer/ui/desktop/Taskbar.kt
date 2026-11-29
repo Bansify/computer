@@ -73,6 +73,7 @@ import com.bansify.computer.data.local.InstalledWebAppEntity
 import com.bansify.computer.model.AppKind
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.DesktopWindow
+import com.bansify.computer.model.InstalledAndroidApp
 import com.bansify.computer.model.SystemTelemetry
 import com.bansify.computer.model.WindowSnapState
 import com.bansify.computer.ui.theme.WinCloseRed
@@ -87,6 +88,7 @@ fun WindowsTaskbar(
     windowsOnDesktop: List<DesktopWindow>,
     activeWindowId: String?,
     pinnedWebApps: List<InstalledWebAppEntity>,
+    pinnedAndroidApps: List<InstalledAndroidApp>,
     currentDesktopNumber: Int,
     totalDesktops: Int,
     settings: DesktopSettings,
@@ -104,6 +106,10 @@ fun WindowsTaskbar(
     onWidgetsPillClick: () -> Unit,
     onOpenSystemApp: (AppKind) -> Unit,
     onOpenWebApp: (InstalledWebAppEntity) -> Unit,
+    onLaunchAndroidApp: (String) -> Unit,
+    onUnpinSystemApp: (AppKind, String) -> Unit,
+    onUnpinWebApp: (InstalledWebAppEntity) -> Unit,
+    onUnpinAndroidApp: (String, String) -> Unit,
     onWindowClick: (String) -> Unit,
     onSnapWindow: (String, WindowSnapState) -> Unit,
     onCloseWindow: (String) -> Unit,
@@ -131,14 +137,25 @@ fun WindowsTaskbar(
         }
     }
 
-    val corePinnedApps = remember {
-        listOf(
+    val barHeightDp = settings.taskbarHeightDp.coerceIn(44, 68)
+    val slotSize = (barHeightDp - 8).coerceIn(36, 56).dp
+    val appIconSize = (barHeightDp - 16).coerceIn(28, 48).dp
+
+    val pinnedSystemApps = remember(settings.pinnedTaskbarSystemKinds) {
+        val order = listOf(
             AppKind.FILE_EXPLORER,
             AppKind.BANSIFY_BROWSER,
             AppKind.BANSIFY_STORE,
+            AppKind.MEDIA_VIEWER,
+            AppKind.ANDROID_APPS,
+            AppKind.NOTEPAD,
+            AppKind.CALCULATOR,
             AppKind.TERMINAL,
-            AppKind.SETTINGS
+            AppKind.TASK_MANAGER,
+            AppKind.SETTINGS,
+            AppKind.RECYCLE_BIN
         )
+        order.filter { it.name in settings.pinnedTaskbarSystemKinds }
     }
 
     Row(
@@ -154,7 +171,7 @@ fun WindowsTaskbar(
             )
             .border(width = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
             .navigationBarsPadding()
-            .height(56.dp)
+            .height(barHeightDp.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -250,7 +267,7 @@ fun WindowsTaskbar(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Search apps, Android apps & web...",
+                            text = "Search apps & web...",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -310,20 +327,27 @@ fun WindowsTaskbar(
             )
 
             // Pinned System Apps with Aero Peek Hover Previews & Right-Click Menu
-            corePinnedApps.forEach { kind ->
+            pinnedSystemApps.forEach { kind ->
                 val matchingWin = windowsOnDesktop.firstOrNull { it.kind == kind }
                 val isFocused = matchingWin != null && matchingWin.id == activeWindowId && !matchingWin.isMinimized
                 val appLabel = when (kind) {
                     AppKind.FILE_EXPLORER -> "File Explorer"
                     AppKind.BANSIFY_BROWSER -> "Bansify Browser"
                     AppKind.BANSIFY_STORE -> "Bansify Store"
+                    AppKind.MEDIA_VIEWER -> "Media Viewer"
+                    AppKind.ANDROID_APPS -> "Android Apps"
+                    AppKind.NOTEPAD -> "Notepad"
+                    AppKind.CALCULATOR -> "Calculator"
                     AppKind.TERMINAL -> "Bansify PowerShell"
+                    AppKind.TASK_MANAGER -> "Task Manager"
                     AppKind.SETTINGS -> "Settings"
+                    AppKind.RECYCLE_BIN -> "Recycle Bin"
                     else -> kind.name
                 }
                 TaskbarWindowSlot(
                     window = matchingWin,
                     fallbackLabel = appLabel,
+                    slotSize = slotSize,
                     isSelected = isFocused,
                     hasIndicator = matchingWin != null,
                     isActiveWindow = isFocused,
@@ -333,9 +357,10 @@ fun WindowsTaskbar(
                     },
                     onSnapWindow = onSnapWindow,
                     onCloseWindow = onCloseWindow,
+                    onUnpinFromTaskbar = { onUnpinSystemApp(kind, appLabel) },
                     testTag = "taskbar_app_${kind.name.lowercase()}"
                 ) {
-                    SystemAppIconBadge(kind = kind, size = 38.dp)
+                    SystemAppIconBadge(kind = kind, size = appIconSize)
                 }
             }
 
@@ -346,6 +371,7 @@ fun WindowsTaskbar(
                 TaskbarWindowSlot(
                     window = matchingWin,
                     fallbackLabel = webApp.name,
+                    slotSize = slotSize,
                     isSelected = isFocused,
                     hasIndicator = matchingWin != null,
                     isActiveWindow = isFocused,
@@ -355,9 +381,29 @@ fun WindowsTaskbar(
                     },
                     onSnapWindow = onSnapWindow,
                     onCloseWindow = onCloseWindow,
+                    onUnpinFromTaskbar = { onUnpinWebApp(webApp) },
                     testTag = "taskbar_webapp_${webApp.id}"
                 ) {
-                    WebAppIconBadge(iconUrl = webApp.iconUrl, accentColor = Color(webApp.accentHex), size = 38.dp)
+                    WebAppIconBadge(iconUrl = webApp.iconUrl, accentColor = Color(webApp.accentHex), size = appIconSize)
+                }
+            }
+
+            // Pinned Installed Android & TV Apps
+            pinnedAndroidApps.forEach { androidApp ->
+                TaskbarWindowSlot(
+                    window = null,
+                    fallbackLabel = androidApp.label,
+                    slotSize = slotSize,
+                    isSelected = false,
+                    hasIndicator = false,
+                    isActiveWindow = false,
+                    onClick = { onLaunchAndroidApp(androidApp.packageName) },
+                    onSnapWindow = onSnapWindow,
+                    onCloseWindow = onCloseWindow,
+                    onUnpinFromTaskbar = { onUnpinAndroidApp(androidApp.packageName, androidApp.label) },
+                    testTag = "taskbar_android_${androidApp.packageName}"
+                ) {
+                    AndroidDrawableIcon(drawable = androidApp.icon, contentDescription = androidApp.label, size = appIconSize)
                 }
             }
 
@@ -365,7 +411,7 @@ fun WindowsTaskbar(
             val pinnedWebIds = pinnedWebApps.map { it.id }.toSet()
             windowsOnDesktop
                 .filter { win ->
-                    val isPinnedSystem = win.kind in corePinnedApps
+                    val isPinnedSystem = win.kind in pinnedSystemApps
                     val isPinnedWeb = win.kind == AppKind.WEB_APP && win.webAppId in pinnedWebIds
                     !isPinnedSystem && !isPinnedWeb
                 }
@@ -374,17 +420,19 @@ fun WindowsTaskbar(
                     TaskbarWindowSlot(
                         window = win,
                         fallbackLabel = win.title,
+                        slotSize = slotSize,
                         isSelected = isFocused,
                         hasIndicator = true,
                         isActiveWindow = isFocused,
                         onClick = { onWindowClick(win.id) },
                         onSnapWindow = onSnapWindow,
                         onCloseWindow = onCloseWindow,
+                        onUnpinFromTaskbar = null,
                         testTag = "taskbar_running_${win.id}"
                     ) {
                         SystemAppIconBadge(
                             kind = win.kind,
-                            size = 38.dp,
+                            size = appIconSize,
                             webAppIconUrl = win.webAppIconUrl,
                             webAppAccentHex = win.webAppAccentHex
                         )
@@ -580,12 +628,14 @@ private fun TrayStatusRow(
 private fun TaskbarWindowSlot(
     window: DesktopWindow?,
     fallbackLabel: String,
+    slotSize: androidx.compose.ui.unit.Dp = 46.dp,
     isSelected: Boolean,
     hasIndicator: Boolean,
     isActiveWindow: Boolean,
     onClick: () -> Unit,
     onSnapWindow: (String, WindowSnapState) -> Unit,
     onCloseWindow: (String) -> Unit,
+    onUnpinFromTaskbar: (() -> Unit)? = null,
     testTag: String,
     content: @Composable () -> Unit
 ) {
@@ -612,7 +662,8 @@ private fun TaskbarWindowSlot(
             hasIndicator = hasIndicator,
             isActiveWindow = isActiveWindow,
             onClick = onClick,
-            onRightClick = if (window != null) ({ showMenu = true }) else null,
+            onRightClick = if (window != null || onUnpinFromTaskbar != null) ({ showMenu = true }) else null,
+            slotSize = slotSize,
             testTag = testTag,
             content = content
         )
@@ -730,29 +781,46 @@ private fun TaskbarWindowSlot(
             }
         }
 
-        if (window != null) {
-            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+        if (window != null || onUnpinFromTaskbar != null) {
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
                 DropdownMenuItem(
-                    text = { Text("Maximize") },
-                    trailingIcon = { Win11ShortcutHint("Win+Up") },
-                    onClick = { showMenu = false; onSnapWindow(window.id, WindowSnapState.MAXIMIZED) }
+                    text = { Text("Open $fallbackLabel", color = Color.White, fontWeight = FontWeight.Medium) },
+                    onClick = { showMenu = false; onClick() }
                 )
-                DropdownMenuItem(
-                    text = { Text("Snap Left") },
-                    trailingIcon = { Win11ShortcutHint("Win+Left") },
-                    onClick = { showMenu = false; onSnapWindow(window.id, WindowSnapState.SNAP_LEFT) }
-                )
-                DropdownMenuItem(
-                    text = { Text("Snap Right") },
-                    trailingIcon = { Win11ShortcutHint("Win+Right") },
-                    onClick = { showMenu = false; onSnapWindow(window.id, WindowSnapState.SNAP_RIGHT) }
-                )
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text("Close Window", color = MaterialTheme.colorScheme.error) },
-                    trailingIcon = { Win11ShortcutHint("Alt+F4") },
-                    onClick = { showMenu = false; onCloseWindow(window.id) }
-                )
+                if (onUnpinFromTaskbar != null) {
+                    DropdownMenuItem(
+                        text = { Text("Unpin from Taskbar", color = Color.White) },
+                        onClick = { showMenu = false; onUnpinFromTaskbar() }
+                    )
+                }
+                if (window != null) {
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Maximize", color = Color.White) },
+                        trailingIcon = { Win11ShortcutHint("Win+Up") },
+                        onClick = { showMenu = false; onSnapWindow(window.id, WindowSnapState.MAXIMIZED) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Snap Left", color = Color.White) },
+                        trailingIcon = { Win11ShortcutHint("Win+Left") },
+                        onClick = { showMenu = false; onSnapWindow(window.id, WindowSnapState.SNAP_LEFT) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Snap Right", color = Color.White) },
+                        trailingIcon = { Win11ShortcutHint("Win+Right") },
+                        onClick = { showMenu = false; onSnapWindow(window.id, WindowSnapState.SNAP_RIGHT) }
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Close Window", color = MaterialTheme.colorScheme.error) },
+                        trailingIcon = { Win11ShortcutHint("Alt+F4") },
+                        onClick = { showMenu = false; onCloseWindow(window.id) }
+                    )
+                }
             }
         }
     }
@@ -766,12 +834,13 @@ private fun TaskbarIconSlot(
     onClick: () -> Unit,
     testTag: String,
     onRightClick: (() -> Unit)? = null,
+    slotSize: androidx.compose.ui.unit.Dp = 46.dp,
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
-            .size(width = 46.dp, height = 46.dp)
+            .size(width = slotSize, height = slotSize)
             .clip(shape)
             .background(
                 when {

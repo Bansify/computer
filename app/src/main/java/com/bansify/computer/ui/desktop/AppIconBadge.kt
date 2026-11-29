@@ -28,7 +28,10 @@ import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -172,39 +175,48 @@ fun SystemAppIconBadge(
 fun WebAppIconBadge(
     iconUrl: String?,
     accentColor: Color,
-    size: Dp = 42.dp,
+    size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(size * 0.24f)
+    var iconLoaded by remember(iconUrl) { mutableStateOf(false) }
+    val fallbackShape = RoundedCornerShape(size * 0.24f)
+
     Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        accentColor.copy(alpha = 0.42f),
-                        Color(0xFF292929)
-                    )
-                )
-            )
-            .border(0.75.dp, Color.White.copy(alpha = 0.18f), shape),
+        modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Rounded.Language,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.88f),
-            modifier = Modifier.size(size * 0.62f)
-        )
+        // Show clean fallback badge ONLY while loading or when no icon URL is available
+        if (!iconLoaded) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(fallbackShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                accentColor.copy(alpha = 0.85f),
+                                accentColor.copy(alpha = 0.55f)
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Language,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(size * 0.60f)
+                )
+            }
+        }
         if (!iconUrl.isNullOrBlank()) {
             AsyncImage(
                 model = iconUrl,
                 contentDescription = "Web app icon",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(shape)
+                contentScale = ContentScale.Fit,
+                onSuccess = { iconLoaded = true },
+                onError = { iconLoaded = false },
+                modifier = Modifier.size(size)
             )
         }
     }
@@ -217,22 +229,20 @@ fun AndroidDrawableIcon(
     size: Dp = 46.dp,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(size * 0.24f)
     val bitmap = remember(drawable) { drawable?.toSafeBitmap() }
     if (bitmap != null) {
+        // Respect each app icon's natural silhouette (circle, squircle, 3D icon, transparent edges)
         Image(
             bitmap = bitmap.asImageBitmap(),
             contentDescription = contentDescription,
-            modifier = modifier
-                .size(size)
-                .clip(shape),
-            contentScale = ContentScale.Crop
+            modifier = modifier.size(size),
+            contentScale = ContentScale.Fit
         )
     } else {
         Box(
             modifier = modifier
                 .size(size)
-                .clip(shape)
+                .clip(RoundedCornerShape(size * 0.24f))
                 .background(Color(0xFF22C55E)),
             contentAlignment = Alignment.Center
         ) {

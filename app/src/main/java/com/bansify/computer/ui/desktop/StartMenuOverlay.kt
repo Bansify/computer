@@ -146,13 +146,21 @@ fun StartMenuOverlay(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search apps, web apps, Android TV apps, or web...") },
+                placeholder = {
+                    Text(
+                        "Search apps, web apps, Android TV apps, or web...",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.primary) },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                 ),
@@ -172,7 +180,8 @@ fun StartMenuOverlay(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                                 .desktopHover(RoundedCornerShape(16.dp))
                                 .clickable { onApplyPreset(preset) }
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
@@ -181,7 +190,11 @@ fun StartMenuOverlay(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                            Text(preset.label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold))
+                            Text(
+                                preset.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -199,7 +212,8 @@ fun StartMenuOverlay(
                         showAllAndroidApps -> "All Installed Android & TV Apps (${filteredAndroid.size})"
                         else -> "Pinned Apps"
                     },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
                 if (searchQuery.isBlank()) {
@@ -242,7 +256,7 @@ fun StartMenuOverlay(
                                     AndroidDrawableIcon(drawable = app.icon, contentDescription = app.label, size = 34.dp)
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(app.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(app.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (app.isTvApp) {
@@ -289,7 +303,14 @@ fun StartMenuOverlay(
                                         webAppAccentHex = app.webApp?.accentHex ?: 0xFF3898FF
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Text(app.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                    Text(
+                                        app.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
                             }
                         }
@@ -297,7 +318,7 @@ fun StartMenuOverlay(
                         if (searchQuery.isNotBlank()) {
                             if (filteredAndroid.isNotEmpty()) {
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                                filteredAndroid.take(3).forEach { androidApp ->
+                                filteredAndroid.take(5).forEach { androidApp ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -307,7 +328,12 @@ fun StartMenuOverlay(
                                     ) {
                                         AndroidDrawableIcon(androidApp.icon, androidApp.label, size = 28.dp)
                                         Spacer(modifier = Modifier.width(10.dp))
-                                        Text(androidApp.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                        Text(
+                                            androidApp.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
                                         Text("Android App", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }

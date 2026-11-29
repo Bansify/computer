@@ -1340,7 +1340,97 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     fun toggleSingleClickDesktop() = updateSettings { it.copy(singleClickDesktop = !it.singleClickDesktop) }
     fun toggleShowDesktopIcons() = updateSettings { it.copy(showDesktopIcons = !it.showDesktopIcons) }
     fun toggleShowDesktopWidgets() = updateSettings { it.copy(showDesktopWidgets = !it.showDesktopWidgets) }
-    fun setDesktopIconSize(size: DesktopIconSize) = updateSettings { it.copy(iconSizeId = size.id) }
+    fun setDesktopIconSize(size: DesktopIconSize) = updateSettings {
+        it.copy(iconSizeId = size.id, desktopIconSizeDp = size.iconDp.toInt())
+    }
+    fun setDesktopIconSizeDp(dp: Int) = updateSettings {
+        val clamped = dp.coerceIn(34, 84)
+        val matchedId = when {
+            clamped <= 50 -> DesktopIconSize.SMALL.id
+            clamped <= 64 -> DesktopIconSize.MEDIUM.id
+            else -> DesktopIconSize.LARGE.id
+        }
+        it.copy(desktopIconSizeDp = clamped, iconSizeId = matchedId)
+    }
+    fun setDesktopGridSpacingDp(dp: Int) = updateSettings {
+        it.copy(desktopGridSpacingDp = dp.coerceIn(2, 24))
+    }
+    fun setTaskbarHeightDp(dp: Int) = updateSettings {
+        it.copy(taskbarHeightDp = dp.coerceIn(44, 68))
+    }
+    fun setWidgetScalePercent(percent: Int) = updateSettings {
+        it.copy(widgetScalePercent = percent.coerceIn(80, 130))
+    }
+    fun toggleAlignIconsToGrid() = updateSettings {
+        it.copy(alignIconsToGrid = !it.alignIconsToGrid)
+    }
+    fun toggleLockDesktopIcons() {
+        val willLock = !settings.value.lockDesktopIcons
+        updateSettings { it.copy(lockDesktopIcons = willLock) }
+        showToast(if (willLock) "Desktop icons locked in place" else "Desktop icons unlocked")
+    }
+    fun toggleSystemAppTaskbarPin(kind: AppKind, label: String) {
+        val key = kind.name
+        val wasPinned = key in settings.value.pinnedTaskbarSystemKinds
+        updateSettings { cur ->
+            val next = if (key in cur.pinnedTaskbarSystemKinds) cur.pinnedTaskbarSystemKinds - key
+            else cur.pinnedTaskbarSystemKinds + key
+            cur.copy(pinnedTaskbarSystemKinds = next)
+        }
+        showToast(if (wasPinned) "Unpinned $label from taskbar" else "Pinned $label to taskbar")
+    }
+    fun toggleAndroidAppTaskbarPin(packageName: String, label: String) {
+        val wasPinned = packageName in settings.value.pinnedTaskbarAndroidPackages
+        updateSettings { cur ->
+            val next = if (packageName in cur.pinnedTaskbarAndroidPackages) {
+                cur.pinnedTaskbarAndroidPackages - packageName
+            } else {
+                cur.pinnedTaskbarAndroidPackages + packageName
+            }
+            cur.copy(pinnedTaskbarAndroidPackages = next)
+        }
+        showToast(if (wasPinned) "Unpinned $label from taskbar" else "Pinned $label to taskbar")
+    }
+    fun hideDesktopIcon(iconId: String, label: String) {
+        updateSettings { cur -> cur.copy(hiddenDesktopIconIds = cur.hiddenDesktopIconIds + iconId) }
+        showToast("Hidden $label (right-click desktop to restore)")
+    }
+    fun restoreHiddenDesktopIcons() {
+        updateSettings { cur -> cur.copy(hiddenDesktopIconIds = emptySet()) }
+        showToast("Restored all hidden desktop icons")
+    }
+    fun setDesktopAlarm(time24h: String, label: String, enabled: Boolean = true) {
+        updateSettings {
+            it.copy(
+                desktopAlarmTime = time24h.trim(),
+                desktopAlarmLabel = label.trim().ifBlank { "Desktop Alarm" },
+                desktopAlarmEnabled = enabled && time24h.isNotBlank()
+            )
+        }
+        if (enabled && time24h.isNotBlank()) {
+            showToast("Alarm set for $time24h")
+        }
+    }
+    fun toggleDesktopAlarm() {
+        val cur = settings.value
+        if (cur.desktopAlarmTime.isBlank()) return
+        val next = !cur.desktopAlarmEnabled
+        updateSettings { it.copy(desktopAlarmEnabled = next) }
+        showToast(if (next) "Alarm ON (${cur.desktopAlarmTime})" else "Alarm paused")
+    }
+    fun clearDesktopAlarm() {
+        updateSettings { it.copy(desktopAlarmTime = "", desktopAlarmEnabled = false) }
+        showToast("Desktop alarm cleared")
+    }
+    fun triggerDesktopAlarmAlert(label: String, timeText: String) {
+        playUiSound(com.bansify.computer.ui.desktop.UiSoundKind.NOTIFY)
+        pushNotification(
+            title = "Alarm • $timeText",
+            message = label.ifBlank { "Desktop Alarm" },
+            source = "Bansify Clock"
+        )
+        showToast("Alarm: ${label.ifBlank { timeText }}")
+    }
     fun toggleNightLight() = updateSettings { it.copy(nightLight = !it.nightLight) }
     fun setOverscanPadding(dp: Int) = updateSettings { it.copy(overscanPaddingDp = dp.coerceIn(0, 48)) }
     fun setUiScalePercent(percent: Int) = updateSettings { it.copy(uiScalePercent = percent.coerceIn(80, 150)) }

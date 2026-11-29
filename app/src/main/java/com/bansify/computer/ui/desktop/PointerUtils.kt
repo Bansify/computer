@@ -13,23 +13,32 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 
 /**
  * Triggers [onRightClick] when a physical USB/Bluetooth mouse secondary button is pressed.
- * Uses rememberUpdatedState so callbacks never go stale across recompositions.
+ * Intercepts at [PointerEventPass.Initial] and consumes Press, Move, and the matching Release
+ * so downstream clickable / combinedClickable / drag handlers NEVER fire on a right-click.
  */
 fun Modifier.onMouseRightClick(onRightClick: () -> Unit): Modifier = composed {
     val currentCallback by rememberUpdatedState(onRightClick)
     pointerInput(Unit) {
         awaitPointerEventScope {
+            var trackingSecondary = false
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                    trackingSecondary = true
                     event.changes.forEach { it.consume() }
                     currentCallback()
+                } else if (trackingSecondary) {
+                    event.changes.forEach { it.consume() }
+                    if (event.type == PointerEventType.Release || !event.buttons.isSecondaryPressed) {
+                        trackingSecondary = false
+                    }
                 }
             }
         }
@@ -38,17 +47,25 @@ fun Modifier.onMouseRightClick(onRightClick: () -> Unit): Modifier = composed {
 
 /**
  * Triggers [onRightClick] with the exact pointer [Offset] in local coordinates for cursor-anchored context menus.
+ * Intercepts at [PointerEventPass.Initial] and consumes the entire secondary-button sequence.
  */
 fun Modifier.onMouseRightClickAt(onRightClick: (Offset) -> Unit): Modifier = composed {
     val currentCallback by rememberUpdatedState(onRightClick)
     pointerInput(Unit) {
         awaitPointerEventScope {
+            var trackingSecondary = false
             while (true) {
-                val event = awaitPointerEvent()
+                val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                    trackingSecondary = true
                     val pos = event.changes.firstOrNull()?.position ?: Offset.Zero
                     event.changes.forEach { it.consume() }
                     currentCallback(pos)
+                } else if (trackingSecondary) {
+                    event.changes.forEach { it.consume() }
+                    if (event.type == PointerEventType.Release || !event.buttons.isSecondaryPressed) {
+                        trackingSecondary = false
+                    }
                 }
             }
         }

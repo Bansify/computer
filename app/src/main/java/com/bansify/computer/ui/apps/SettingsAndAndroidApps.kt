@@ -134,6 +134,13 @@ fun SettingsApp(
     onToggleShowDesktopIcons: () -> Unit,
     onToggleShowDesktopWidgets: () -> Unit,
     onSelectIconSize: (DesktopIconSize) -> Unit,
+    onSetDesktopIconSizeDp: (Int) -> Unit,
+    onSetDesktopGridSpacingDp: (Int) -> Unit,
+    onSetTaskbarHeightDp: (Int) -> Unit,
+    onSetWidgetScalePercent: (Int) -> Unit,
+    onToggleAlignIconsToGrid: () -> Unit,
+    onToggleLockDesktopIcons: () -> Unit,
+    onRestoreHiddenIcons: () -> Unit,
     onToggleNightLight: () -> Unit,
     onSetOverscanPadding: (Int) -> Unit,
     onSetUiScalePercent: (Int) -> Unit,
@@ -234,12 +241,17 @@ fun SettingsApp(
         ) {
             Text(
                 text = section.label,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold)
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
             )
 
             when (section) {
                 SettingsSection.PERSONALIZATION -> {
-                    Text("Desktop Wallpaper", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(
+                        "Desktop Wallpaper",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -267,6 +279,7 @@ fun SettingsApp(
                                 Text(
                                     text = wp.label,
                                     style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(8.dp),
                                     maxLines = 1
                                 )
@@ -274,7 +287,11 @@ fun SettingsApp(
                         }
                     }
 
-                    Text("Windows Accent Color", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(
+                        "Windows Accent Color",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         AccentPreset.entries.forEach { preset ->
                             val selected = settings.accentId == preset.id
@@ -306,18 +323,60 @@ fun SettingsApp(
                     SettingsToggleRow("Single-Click Desktop Open", "Open desktop shortcuts with one click (ideal for Smart TV mouse)", settings.singleClickDesktop, onToggleSingleClick)
                     SettingsToggleRow("Night Light Filter", "Warm screen tint for evening Smart TV viewing", settings.nightLight, onToggleNightLight)
 
-                    Text("Desktop Icon Size", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    SettingsToggleRow("Align Desktop Icons to Grid", "Snap dragged icons cleanly into rows and columns", settings.alignIconsToGrid, onToggleAlignIconsToGrid)
+                    SettingsToggleRow("Lock Desktop Icons", "Prevent accidental mouse movement from shifting icons", settings.lockDesktopIcons, onToggleLockDesktopIcons)
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        DesktopIconSize.entries.forEach { sizeOpt ->
-                            val active = settings.iconSizeId == sizeOpt.id
-                            if (active) {
-                                Button(onClick = { onSelectIconSize(sizeOpt) }) { Text(sizeOpt.label) }
-                            } else {
-                                OutlinedButton(onClick = { onSelectIconSize(sizeOpt) }) { Text(sizeOpt.label) }
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Desktop Icon Size",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    "${settings.desktopIconSizeDp} dp",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
+                            Slider(
+                                value = settings.desktopIconSizeDp.toFloat(),
+                                onValueChange = { onSetDesktopIconSizeDp((it / 2f).roundToInt() * 2) },
+                                valueRange = 34f..84f,
+                                steps = 24,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_icon_size_slider")
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DesktopIconSize.entries.forEach { sizeOpt ->
+                                    val active = settings.desktopIconSizeDp == sizeOpt.iconDp.toInt()
+                                    if (active) {
+                                        Button(onClick = { onSelectIconSize(sizeOpt) }) { Text(sizeOpt.label, color = Color.White) }
+                                    } else {
+                                        OutlinedButton(onClick = { onSelectIconSize(sizeOpt) }) { Text(sizeOpt.label, color = MaterialTheme.colorScheme.onSurface) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (settings.hiddenDesktopIconIds.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = onRestoreHiddenIcons,
+                            modifier = Modifier.testTag("settings_restore_hidden_icons")
+                        ) {
+                            Text("Restore ${settings.hiddenDesktopIconIds.size} Hidden Desktop Icons", color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
@@ -413,6 +472,81 @@ fun SettingsApp(
                                         OutlinedButton(onClick = { onSetUiScalePercent(pct) }) { Text("$pct%") }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // Granular Desktop, Taskbar & Widgets Layout Sliders
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "Fine-Tune Layout & Component Sizes",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            // 1. Desktop Icon Size Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Desktop Icon Size", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.desktopIconSizeDp} dp", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = settings.desktopIconSizeDp.toFloat(),
+                                    onValueChange = { onSetDesktopIconSizeDp((it / 2f).roundToInt() * 2) },
+                                    valueRange = 34f..84f,
+                                    steps = 24,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            // 2. Desktop Grid Spacing Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Desktop Icon Spacing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.desktopGridSpacingDp} dp", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = settings.desktopGridSpacingDp.toFloat(),
+                                    onValueChange = { onSetDesktopGridSpacingDp((it / 2f).roundToInt() * 2) },
+                                    valueRange = 2f..24f,
+                                    steps = 10,
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_grid_spacing_slider")
+                                )
+                            }
+
+                            // 3. Taskbar Height & Icon Scale Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Taskbar Height & Icon Size", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.taskbarHeightDp} dp", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = settings.taskbarHeightDp.toFloat(),
+                                    onValueChange = { onSetTaskbarHeightDp((it / 2f).roundToInt() * 2) },
+                                    valueRange = 44f..68f,
+                                    steps = 11,
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_taskbar_height_slider")
+                                )
+                            }
+
+                            // 4. Right-Side Widgets Scale Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Clock, System & Notes Panel Scale", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.widgetScalePercent}%", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = settings.widgetScalePercent.toFloat(),
+                                    onValueChange = { onSetWidgetScalePercent((it / 5f).roundToInt() * 5) },
+                                    valueRange = 80f..130f,
+                                    steps = 9,
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_widget_scale_slider")
+                                )
                             }
                         }
                     }

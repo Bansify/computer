@@ -106,6 +106,11 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
         installedWebApps.filter { it.pinnedToTaskbar }
     }
 
+    val pinnedTaskbarAndroidApps = remember(androidApps, settings.pinnedTaskbarAndroidPackages) {
+        val byPkg = androidApps.associateBy { it.packageName }
+        settings.pinnedTaskbarAndroidPackages.mapNotNull { byPkg[it] }
+    }
+
     val currentDesktopNumber = remember(uiState.desktops, uiState.currentDesktopId) {
         (uiState.desktops.indexOfFirst { it.id == uiState.currentDesktopId } + 1).coerceAtLeast(1)
     }
@@ -193,19 +198,30 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                             showIcons = settings.showDesktopIcons,
                             showWidgets = settings.showDesktopWidgets,
                             iconSize = iconSize,
+                            iconSizeDp = settings.desktopIconSizeDp,
+                            gridSpacingDp = settings.desktopGridSpacingDp,
+                            alignIconsToGrid = settings.alignIconsToGrid,
+                            lockDesktopIcons = settings.lockDesktopIcons,
                             singleClickToOpen = settings.singleClickDesktop,
+                            pinnedTaskbarSystemKinds = settings.pinnedTaskbarSystemKinds,
+                            pinnedTaskbarAndroidPackages = settings.pinnedTaskbarAndroidPackages,
+                            hiddenDesktopIconIds = settings.hiddenDesktopIconIds,
+                            customShortcuts = settings.customShortcuts,
                             onOpenSystemApp = { viewModel.openApp(it) },
                             onOpenWebApp = { viewModel.openWebApp(it) },
                             onLaunchAndroidApp = { pkg -> viewModel.androidAppsProvider.launchApp(pkg) },
+                            onOpenAndroidAppInfo = { pkg -> viewModel.androidAppsProvider.openAppInfo(pkg) },
+                            onTogglePinSystemToTaskbar = { kind, label -> viewModel.toggleSystemAppTaskbarPin(kind, label) },
                             onTogglePinWebApp = { viewModel.toggleWebAppTaskbarPin(it) },
+                            onTogglePinAndroidToTaskbar = { pkg, label -> viewModel.toggleAndroidAppTaskbarPin(pkg, label) },
+                            onAssignShortcut = { binding -> viewModel.setCustomShortcut(binding) },
+                            onHideDesktopIcon = { id, label -> viewModel.hideDesktopIcon(id, label) },
+                            onRestoreHiddenIcons = { viewModel.restoreHiddenDesktopIcons() },
                             onUninstallWebApp = { viewModel.uninstallWebApp(it.id, it.name) },
-                            onUnpinAndroidApp = { pkg ->
-                                androidApps.firstOrNull { it.packageName == pkg }?.let {
-                                    viewModel.togglePinAndroidAppToDesktop(it)
-                                }
-                            },
                             onSaveIconPosition = { id, x, y -> viewModel.saveDesktopIconPosition(id, x, y) },
                             onAutoArrangeIcons = { viewModel.autoArrangeDesktopIcons() },
+                            onToggleAlignToGrid = { viewModel.toggleAlignIconsToGrid() },
+                            onToggleLockIcons = { viewModel.toggleLockDesktopIcons() },
                             onToggleShowIcons = { viewModel.toggleShowDesktopIcons() },
                             onToggleShowWidgets = { viewModel.toggleShowDesktopWidgets() },
                             onAddStickyNote = { viewModel.addStickyNote() },
@@ -230,13 +246,21 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                             onDesktopBlankTap = { viewModel.closeAllFlyouts() }
                         )
 
-                        // Floating Desktop Widgets (Couch Clock, Telemetry/Presets, Sticky Notes)
+                        // Floating Desktop Widgets (Detailed Clock/Alarm, Telemetry/Presets & Auto-Arranged Sticky Notes)
                         if (settings.showDesktopWidgets) {
                             DesktopWidgetsLayer(
                                 telemetry = telemetry,
                                 stickyNotes = stickyNotes,
                                 workspaceWidthDp = workspaceW,
                                 workspaceHeightDp = workspaceH,
+                                widgetScalePercent = settings.widgetScalePercent,
+                                alarmTime = settings.desktopAlarmTime,
+                                alarmLabel = settings.desktopAlarmLabel,
+                                alarmEnabled = settings.desktopAlarmEnabled,
+                                onSetAlarm = { t, l, e -> viewModel.setDesktopAlarm(t, l, e) },
+                                onToggleAlarm = { viewModel.toggleDesktopAlarm() },
+                                onClearAlarm = { viewModel.clearDesktopAlarm() },
+                                onTriggerAlarm = { l, t -> viewModel.triggerDesktopAlarmAlert(l, t) },
                                 onAddStickyNote = { viewModel.addStickyNote() },
                                 onUpdateStickyNote = { viewModel.updateStickyNote(it) },
                                 onDeleteStickyNote = { viewModel.deleteStickyNote(it) },
@@ -569,6 +593,7 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                                 windowsOnDesktop = windowsOnDesktop,
                                 activeWindowId = uiState.activeWindowId,
                                 pinnedWebApps = pinnedTaskbarWebApps,
+                                pinnedAndroidApps = pinnedTaskbarAndroidApps,
                                 currentDesktopNumber = currentDesktopNumber,
                                 totalDesktops = uiState.desktops.size,
                                 settings = settings,
@@ -586,6 +611,10 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                                 onWidgetsPillClick = { viewModel.toggleShowDesktopWidgets() },
                                 onOpenSystemApp = { viewModel.openApp(it) },
                                 onOpenWebApp = { viewModel.openWebApp(it) },
+                                onLaunchAndroidApp = { pkg -> viewModel.androidAppsProvider.launchApp(pkg) },
+                                onUnpinSystemApp = { kind, label -> viewModel.toggleSystemAppTaskbarPin(kind, label) },
+                                onUnpinWebApp = { viewModel.toggleWebAppTaskbarPin(it) },
+                                onUnpinAndroidApp = { pkg, label -> viewModel.toggleAndroidAppTaskbarPin(pkg, label) },
                                 onWindowClick = { viewModel.toggleTaskbarWindow(it) },
                                 onSnapWindow = { id, snap -> viewModel.snapWindow(id, snap) },
                                 onCloseWindow = { viewModel.closeWindow(it) },
@@ -780,6 +809,13 @@ private fun WindowAppRouter(
             onToggleShowDesktopIcons = { viewModel.toggleShowDesktopIcons() },
             onToggleShowDesktopWidgets = { viewModel.toggleShowDesktopWidgets() },
             onSelectIconSize = { viewModel.setDesktopIconSize(it) },
+            onSetDesktopIconSizeDp = { viewModel.setDesktopIconSizeDp(it) },
+            onSetDesktopGridSpacingDp = { viewModel.setDesktopGridSpacingDp(it) },
+            onSetTaskbarHeightDp = { viewModel.setTaskbarHeightDp(it) },
+            onSetWidgetScalePercent = { viewModel.setWidgetScalePercent(it) },
+            onToggleAlignIconsToGrid = { viewModel.toggleAlignIconsToGrid() },
+            onToggleLockDesktopIcons = { viewModel.toggleLockDesktopIcons() },
+            onRestoreHiddenIcons = { viewModel.restoreHiddenDesktopIcons() },
             onToggleNightLight = { viewModel.toggleNightLight() },
             onSetOverscanPadding = { viewModel.setOverscanPadding(it) },
             onSetUiScalePercent = { viewModel.setUiScalePercent(it) },
