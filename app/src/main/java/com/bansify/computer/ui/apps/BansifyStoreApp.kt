@@ -325,7 +325,7 @@ private fun HeroSpotlightCard(
                 Brush.linearGradient(
                     listOf(
                         accent.copy(alpha = 0.85f),
-                        Color(0xFF0F172A)
+                        Color(0xFF212121)
                     )
                 )
             )
@@ -385,7 +385,7 @@ private fun HeroSpotlightCard(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color.White,
-                            contentColor = Color(0xFF0F172A)
+                            contentColor = Color(0xFF181818)
                         ),
                         modifier = Modifier.height(32.dp)
                     ) {

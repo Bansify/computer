@@ -192,7 +192,7 @@ fun TerminalApp(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0C111D))
+            .background(Color(0xFF181818))
             .padding(12.dp)
     ) {
         LazyColumn(
@@ -206,9 +206,9 @@ fun TerminalApp(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 12.5.sp,
                     color = when {
-                        line.startsWith("PS ") -> Color(0xFF38BDF8)
-                        line.contains("╔") || line.contains("║") || line.contains("╚") -> Color(0xFF67E8F9)
-                        else -> Color(0xFFE2E8F0)
+                        line.startsWith("PS ") -> Color(0xFF60A5FA)
+                        line.contains("╔") || line.contains("║") || line.contains("╚") -> Color(0xFF93C5FD)
+                        else -> Color(0xFFF3F3F3)
                     }
                 )
             }

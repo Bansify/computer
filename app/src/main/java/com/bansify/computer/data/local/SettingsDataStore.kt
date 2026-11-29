@@ -9,8 +9,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.bansify.computer.model.CustomShortcutBinding
 import com.bansify.computer.model.DesktopIconSize
 import com.bansify.computer.model.DesktopSettings
+import com.bansify.computer.model.ShortcutTargetType
 import com.bansify.computer.model.WallpaperOption
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -41,7 +43,28 @@ class SettingsDataStore(private val context: Context) {
         val LOCK_PIN_HASH = stringPreferencesKey("lock_pin_hash")
         val USER_NAME = stringPreferencesKey("user_name")
         val COMPUTER_NAME = stringPreferencesKey("computer_name")
+        val CUSTOM_SHORTCUTS = stringSetPreferencesKey("custom_shortcuts_v1")
     }
+
+    private fun decodeShortcuts(rawSet: Set<String>?): List<CustomShortcutBinding> {
+        if (rawSet.isNullOrEmpty()) return emptyList()
+        return rawSet.mapNotNull { entry ->
+            val parts = entry.split("|", limit = 4)
+            if (parts.size < 4) return@mapNotNull null
+            val keyCode = parts[0].toIntOrNull() ?: return@mapNotNull null
+            val type = runCatching { ShortcutTargetType.valueOf(parts[1]) }.getOrNull() ?: return@mapNotNull null
+            val targetId = parts[2]
+            val label = parts[3]
+            if (targetId.isBlank()) return@mapNotNull null
+            CustomShortcutBinding(keyCode, type, targetId, label)
+        }.sortedBy { it.keyCode }
+    }
+
+    private fun encodeShortcuts(bindings: List<CustomShortcutBinding>): Set<String> =
+        bindings.associateBy { it.keyCode }.values.map { b ->
+            val safeLabel = b.label.replace("|", " ").replace("\n", " ").trim()
+            "${b.keyCode}|${b.targetType.name}|${b.targetId}|$safeLabel"
+        }.toSet()
 
     private fun readSettings(prefs: Preferences): DesktopSettings = DesktopSettings(
         darkTheme = prefs[Keys.DARK_THEME] ?: true,
@@ -63,7 +86,8 @@ class SettingsDataStore(private val context: Context) {
         acrylicDepthEnabled = prefs[Keys.ACRYLIC_DEPTH] ?: true,
         lockPinHash = prefs[Keys.LOCK_PIN_HASH] ?: "",
         userName = prefs[Keys.USER_NAME] ?: "Bansify User",
-        computerName = prefs[Keys.COMPUTER_NAME] ?: "BANSIFY-PC"
+        computerName = prefs[Keys.COMPUTER_NAME] ?: "BANSIFY-PC",
+        customShortcuts = decodeShortcuts(prefs[Keys.CUSTOM_SHORTCUTS])
     )
 
     val settingsFlow: Flow<DesktopSettings> = context.bansifySettingsStore.data.map(::readSettings)
@@ -91,6 +115,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.LOCK_PIN_HASH] = updated.lockPinHash
             prefs[Keys.USER_NAME] = updated.userName
             prefs[Keys.COMPUTER_NAME] = updated.computerName
+            prefs[Keys.CUSTOM_SHORTCUTS] = encodeShortcuts(updated.customShortcuts)
         }
     }
 }

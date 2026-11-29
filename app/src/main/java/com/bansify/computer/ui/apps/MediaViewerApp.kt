@@ -207,7 +207,7 @@ private fun PhotoViewerPane(file: File) {
     var scale by remember(file) { mutableFloatStateOf(1f) }
     var rotation by remember(file) { mutableFloatStateOf(0f) }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0D14))) {
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF161616))) {
         AsyncImage(
             model = file,
             contentDescription = file.name,

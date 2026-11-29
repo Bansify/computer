@@ -65,6 +65,8 @@ import com.bansify.computer.ui.apps.NotepadApp
 import com.bansify.computer.ui.apps.SettingsApp
 import com.bansify.computer.ui.apps.TaskManagerApp
 import com.bansify.computer.ui.apps.TerminalApp
+import com.bansify.computer.ui.apps.WebAppTitleBarActions
+import com.bansify.computer.ui.apps.WebAppTitleBarController
 import com.bansify.computer.ui.apps.WebAppWindowContent
 import com.bansify.computer.ui.apps.wallpaperDrawableFor
 import com.bansify.computer.ui.theme.AccentPreset
@@ -254,6 +256,18 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                             .filterNot { it.isMinimized }
                             .forEach { win ->
                                 key(win.id) {
+                                    val webAppController = if (win.kind == AppKind.WEB_APP) {
+                                        remember(win.id) {
+                                            WebAppTitleBarController(
+                                                initialUrl = win.webAppUrl ?: "https://www.google.com",
+                                                initialDesktopMode = win.desktopUserAgent,
+                                                onOpenInBrowser = { url -> viewModel.openUrlInBrowser(url) }
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
+
                                     DesktopWindowFrame(
                                         window = win,
                                         isActive = uiState.activeWindowId == win.id,
@@ -278,10 +292,19 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                                             viewModel.resizeWindowEdges(
                                                 win.id, dL, dT, dR, dB, workspaceW.value, workspaceH.value
                                             )
+                                        },
+                                        titleBarActions = webAppController?.let { ctrl ->
+                                            {
+                                                WebAppTitleBarActions(
+                                                    controller = ctrl,
+                                                    accentColor = Color(win.webAppAccentHex)
+                                                )
+                                            }
                                         }
                                     ) {
                                         WindowAppRouter(
                                             window = win,
+                                            webAppController = webAppController,
                                             viewModel = viewModel,
                                             installedWebApps = installedWebApps,
                                             bookmarks = bookmarks,
@@ -638,6 +661,7 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
 @Composable
 private fun WindowAppRouter(
     window: DesktopWindow,
+    webAppController: WebAppTitleBarController?,
     viewModel: DesktopViewModel,
     installedWebApps: List<com.bansify.computer.data.local.InstalledWebAppEntity>,
     bookmarks: List<com.bansify.computer.data.local.BookmarkEntity>,
@@ -683,15 +707,22 @@ private fun WindowAppRouter(
             onWindowFocusRequest = { viewModel.focusWindow(window.id) }
         )
 
-        AppKind.WEB_APP -> WebAppWindowContent(
-            appName = window.title.substringBefore(" — "),
-            initialUrl = window.webAppUrl ?: "https://www.google.com",
-            accentHex = window.webAppAccentHex,
-            initialDesktopUa = window.desktopUserAgent,
-            onOpenInBrowser = { url -> viewModel.openUrlInBrowser(url) },
-            onTitleChanged = { newTitle -> viewModel.updateWindowTitle(window.id, newTitle) },
-            onWindowFocusRequest = { viewModel.focusWindow(window.id) }
-        )
+        AppKind.WEB_APP -> {
+            val ctrl = webAppController ?: remember(window.id) {
+                WebAppTitleBarController(
+                    initialUrl = window.webAppUrl ?: "https://www.google.com",
+                    initialDesktopMode = window.desktopUserAgent,
+                    onOpenInBrowser = { url -> viewModel.openUrlInBrowser(url) }
+                )
+            }
+            WebAppWindowContent(
+                appName = window.title.substringBefore(" — "),
+                controller = ctrl,
+                accentHex = window.webAppAccentHex,
+                onTitleChanged = { newTitle -> viewModel.updateWindowTitle(window.id, newTitle) },
+                onWindowFocusRequest = { viewModel.focusWindow(window.id) }
+            )
+        }
 
         AppKind.FILE_EXPLORER, AppKind.RECYCLE_BIN -> FileExplorerApp(
             fileSystemManager = viewModel.fileSystemManager,
@@ -739,6 +770,7 @@ private fun WindowAppRouter(
             settings = settings,
             telemetry = telemetry,
             installedWebApps = installedWebApps,
+            androidApps = androidApps,
             onToggleTheme = { viewModel.toggleDarkTheme() },
             onSelectWallpaper = { viewModel.setWallpaper(it) },
             onSelectAccent = { viewModel.setAccent(it) },
@@ -765,6 +797,9 @@ private fun WindowAppRouter(
                 viewModel.showToast("Profile updated")
             },
             onUninstallWebApp = { id, name -> viewModel.uninstallWebApp(id, name) },
+            onSetCustomShortcut = { viewModel.setCustomShortcut(it) },
+            onClearCustomShortcut = { viewModel.clearCustomShortcut(it) },
+            onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
             onOpenHomeLauncherSettings = { viewModel.androidAppsProvider.openAndroidHomeSettings() },
             onOpenAndroidSettings = { viewModel.androidAppsProvider.openAndroidSystemSettings() }
         )

@@ -20,16 +20,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Home
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,28 +74,39 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bansify.computer.R
 import com.bansify.computer.data.local.InstalledWebAppEntity
 import com.bansify.computer.data.local.PinnedAndroidAppEntity
+import com.bansify.computer.model.ASSIGNABLE_FUNCTION_KEYS
 import com.bansify.computer.model.AppKind
+import com.bansify.computer.model.CustomShortcutBinding
 import com.bansify.computer.model.DesktopIconSize
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.InstalledAndroidApp
+import com.bansify.computer.model.ShortcutTargetType
 import com.bansify.computer.model.SystemTelemetry
 import com.bansify.computer.model.WallpaperOption
 import com.bansify.computer.model.WorkspacePreset
+import com.bansify.computer.model.shortcutKeyLabel
+import com.bansify.computer.service.BansifyAccessibilityService
 import com.bansify.computer.ui.desktop.AndroidDrawableIcon
 import com.bansify.computer.ui.desktop.BansifyLogoIcon
 import com.bansify.computer.ui.desktop.SystemAppIconBadge
 import com.bansify.computer.ui.desktop.WebAppIconBadge
 import com.bansify.computer.ui.desktop.desktopHover
 import com.bansify.computer.ui.theme.AccentPreset
+import com.bansify.computer.ui.theme.WinSuccessGreen
+import com.bansify.computer.ui.theme.WinWarningAmber
 import kotlin.math.roundToInt
 
 private enum class SettingsSection(val label: String, val icon: ImageVector) {
@@ -106,6 +124,7 @@ fun SettingsApp(
     settings: DesktopSettings,
     telemetry: SystemTelemetry,
     installedWebApps: List<InstalledWebAppEntity>,
+    androidApps: List<InstalledAndroidApp>,
     onToggleTheme: () -> Unit,
     onSelectWallpaper: (WallpaperOption) -> Unit,
     onSelectAccent: (String) -> Unit,
@@ -129,6 +148,9 @@ fun SettingsApp(
     onApplyPreset: (WorkspacePreset) -> Unit,
     onSaveProfile: (String, String) -> Unit,
     onUninstallWebApp: (String, String) -> Unit,
+    onSetCustomShortcut: (CustomShortcutBinding) -> Unit,
+    onClearCustomShortcut: (Int) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onOpenHomeLauncherSettings: () -> Unit,
     onOpenAndroidSettings: () -> Unit
 ) {
@@ -697,8 +719,201 @@ fun SettingsApp(
                 }
 
                 SettingsSection.SHORTCUTS -> {
+                    val context = LocalContext.current
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    var accessibilityActive by remember {
+                        mutableStateOf(BansifyAccessibilityService.isAccessibilityServiceEnabled(context))
+                    }
+                    var pickingKeyCode by remember { mutableStateOf<Int?>(null) }
+
+                    DisposableEffect(lifecycleOwner, context) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                accessibilityActive = BansifyAccessibilityService.isAccessibilityServiceEnabled(context)
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+
+                    // 1. Accessibility Service Status Card (TV Volume Keys & Global F2–F12 Shortcuts)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (accessibilityActive) WinSuccessGreen.copy(alpha = 0.5f) else WinWarningAmber.copy(alpha = 0.55f),
+                                RoundedCornerShape(12.dp)
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccessibilityNew,
+                                        contentDescription = null,
+                                        tint = if (accessibilityActive) WinSuccessGreen else WinWarningAmber,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Bansify Accessibility Service",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                        Text(
+                                            text = "Required for keyboard Volume Up/Down/Mute on Android TV & global F2–F12 shortcuts inside any app.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (accessibilityActive) WinSuccessGreen.copy(alpha = 0.22f)
+                                    else WinWarningAmber.copy(alpha = 0.22f)
+                                ) {
+                                    Text(
+                                        text = if (accessibilityActive) "Active" else "Not Enabled",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (accessibilityActive) WinSuccessGreen else WinWarningAmber,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = onOpenAccessibilitySettings,
+                                    modifier = Modifier.testTag("settings_enable_accessibility_button")
+                                ) {
+                                    Icon(Icons.Rounded.AccessibilityNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (accessibilityActive) "Manage Accessibility Settings" else "Enable Accessibility Service")
+                                }
+                                OutlinedButton(onClick = {
+                                    accessibilityActive = BansifyAccessibilityService.isAccessibilityServiceEnabled(context)
+                                }) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Recheck")
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Custom App Shortcuts (F2–F12) Mapper
+                    Text(
+                        text = "Custom App Shortcuts (F2–F12)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = "Assign any Bansify app, installed Web App, or Android app to a Function key (e.g. press F10 anywhere to launch your chosen app). F1 (Start) and Alt+F4 (Close Window) stay reserved.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    val bindingsByKey = remember(settings.customShortcuts) {
+                        settings.customShortcuts.associateBy { it.keyCode }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ASSIGNABLE_FUNCTION_KEYS.forEach { (keyCode, keyLabel) ->
+                            val binding = bindingsByKey[keyCode]
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (binding != null) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.width(52.dp)
+                                    ) {
+                                        Text(
+                                            text = keyLabel,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 6.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = binding?.label ?: "Not assigned",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (binding != null) MaterialTheme.colorScheme.onSurface
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (binding != null) {
+                                            val typeLabel = when (binding.targetType) {
+                                                ShortcutTargetType.SYSTEM -> "Bansify Built-in App"
+                                                ShortcutTargetType.WEB_APP -> "Installed Web App"
+                                                ShortcutTargetType.ANDROID_APP -> "Android / TV App"
+                                            }
+                                            Text(
+                                                text = typeLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (binding != null) {
+                                        IconButton(
+                                            onClick = { onClearCustomShortcut(keyCode) },
+                                            modifier = Modifier.testTag("shortcut_clear_${keyLabel.lowercase()}")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Clear $keyLabel",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { pickingKeyCode = keyCode },
+                                        modifier = Modifier.testTag("shortcut_assign_${keyLabel.lowercase()}")
+                                    ) {
+                                        Text(if (binding != null) "Change" else "Assign App")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Built-in Keyboard & Mouse Shortcuts Reference
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Text(
+                        text = "Built-in Desktop Shortcuts (Keyboard & Mouse Required)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
                     val shortcuts = listOf(
-                        "Meta / Windows Key or F1" to "Toggle Start Menu",
+                        "Meta / Windows Key or F1" to "Toggle Start Menu & Search",
+                        "Volume Up / Down / Mute" to "Adjust Android TV Volume & Show OSD",
+                        "F2 – F12" to "Launch Custom Assigned Apps Globally",
                         "Win + R  or  Ctrl + R" to "Open Classic Windows Run Command Dialog",
                         "Win + V  or  Ctrl + Shift + V" to "Open Clipboard History Panel",
                         "Alt + Tab (then Enter)" to "Visual Window Switcher Overlay",
@@ -728,6 +943,19 @@ fun SettingsApp(
                                 Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
                             }
                         }
+                    }
+
+                    pickingKeyCode?.let { targetKey ->
+                        ShortcutAppPickerDialog(
+                            keyCode = targetKey,
+                            installedWebApps = installedWebApps,
+                            androidApps = androidApps,
+                            onSelectBinding = { binding ->
+                                onSetCustomShortcut(binding)
+                                pickingKeyCode = null
+                            },
+                            onDismiss = { pickingKeyCode = null }
+                        )
                     }
                 }
 
@@ -901,6 +1129,274 @@ private fun AboutLine(label: String, value: String) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium))
     }
+}
+
+@Composable
+private fun ShortcutAppPickerDialog(
+    keyCode: Int,
+    installedWebApps: List<InstalledWebAppEntity>,
+    androidApps: List<InstalledAndroidApp>,
+    onSelectBinding: (CustomShortcutBinding) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val keyLabel = remember(keyCode) { shortcutKeyLabel(keyCode) }
+
+    val builtInApps = remember {
+        listOf(
+            AppKind.BANSIFY_BROWSER to "Bansify Browser",
+            AppKind.BANSIFY_STORE to "Bansify Store",
+            AppKind.FILE_EXPLORER to "File Explorer",
+            AppKind.MEDIA_VIEWER to "Media Viewer",
+            AppKind.ANDROID_APPS to "Android Apps",
+            AppKind.NOTEPAD to "Notepad",
+            AppKind.CALCULATOR to "Calculator",
+            AppKind.TERMINAL to "Bansify PowerShell",
+            AppKind.TASK_MANAGER to "Task Manager",
+            AppKind.SETTINGS to "Settings",
+            AppKind.RECYCLE_BIN to "Recycle Bin"
+        )
+    }
+
+    val filteredBuiltIns = remember(query, builtInApps) {
+        if (query.isBlank()) builtInApps
+        else builtInApps.filter { (_, label) -> label.contains(query, ignoreCase = true) }
+    }
+    val filteredWebApps = remember(query, installedWebApps) {
+        if (query.isBlank()) installedWebApps
+        else installedWebApps.filter {
+            it.name.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
+        }
+    }
+    val filteredAndroidApps = remember(query, androidApps) {
+        if (query.isBlank()) androidApps
+        else androidApps.filter {
+            it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = "Assign App to $keyLabel",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search Bansify, Web, or Android apps...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("shortcut_picker_search")
+                )
+
+                if (filteredBuiltIns.isEmpty() && filteredWebApps.isEmpty() && filteredAndroidApps.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No matching apps found.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (filteredBuiltIns.isNotEmpty()) {
+                            item(key = "hdr_builtin") {
+                                Text(
+                                    text = "Bansify Built-in Apps",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(filteredBuiltIns, key = { "builtin_${it.first.name}" }) { (kind, label) ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .desktopHover(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onSelectBinding(
+                                                CustomShortcutBinding(
+                                                    keyCode = keyCode,
+                                                    targetType = ShortcutTargetType.SYSTEM,
+                                                    targetId = kind.name,
+                                                    label = label
+                                                )
+                                            )
+                                        }
+                                        .testTag("shortcut_pick_builtin_${kind.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        SystemAppIconBadge(kind = kind, size = 30.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Bansify System App",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filteredWebApps.isNotEmpty()) {
+                            item(key = "hdr_webapp") {
+                                Text(
+                                    text = "Installed Web Apps",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(filteredWebApps, key = { "web_${it.id}" }) { webApp ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .desktopHover(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onSelectBinding(
+                                                CustomShortcutBinding(
+                                                    keyCode = keyCode,
+                                                    targetType = ShortcutTargetType.WEB_APP,
+                                                    targetId = webApp.id,
+                                                    label = webApp.name
+                                                )
+                                            )
+                                        }
+                                        .testTag("shortcut_pick_web_${webApp.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        WebAppIconBadge(
+                                            iconUrl = webApp.iconUrl,
+                                            accentColor = Color(webApp.accentHex),
+                                            size = 30.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = webApp.name,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = webApp.url,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (filteredAndroidApps.isNotEmpty()) {
+                            item(key = "hdr_android") {
+                                Text(
+                                    text = "Installed Android & TV Apps",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(filteredAndroidApps, key = { "android_${it.packageName}" }) { app ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .desktopHover(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onSelectBinding(
+                                                CustomShortcutBinding(
+                                                    keyCode = keyCode,
+                                                    targetType = ShortcutTargetType.ANDROID_APP,
+                                                    targetId = app.packageName,
+                                                    label = app.label
+                                                )
+                                            )
+                                        }
+                                        .testTag("shortcut_pick_android_${app.packageName}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        AndroidDrawableIcon(app.icon, app.label, size = 30.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = app.label,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = app.packageName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 fun wallpaperDrawableFor(option: WallpaperOption): Int = when (option) {

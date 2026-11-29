@@ -535,7 +535,7 @@ fun WindowsLockScreen(
                     .width(340.dp)
                     .fluentAcrylicSurface(
                         shape = RoundedCornerShape(20.dp),
-                        baseColor = Color(0xFF0F172A),
+                        baseColor = Color(0xFF212121),
                         borderColor = MaterialTheme.colorScheme.primary,
                         elevation = 28.dp,
                         acrylicEnabled = acrylicEnabled

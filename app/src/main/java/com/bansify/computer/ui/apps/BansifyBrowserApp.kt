@@ -273,61 +273,69 @@ fun BansifyBrowserApp(
         activeTab.url.isNotBlank() && bookmarks.any { it.url == activeTab.url }
     }
 
-    val incognitoStripBg = if (activeTab.isIncognito) Color(0xFF1F1630)
-    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    // Authentic Chrome Dark Mode charcoal hierarchy (#171717 tab strip -> #292929 active tab & toolbar -> #1B1B1B pill omnibox -> #212121 page)
+    val chromeStripBg = if (activeTab.isIncognito) Color(0xFF141414) else Color(0xFF171717)
+    val chromeToolbarBg = if (activeTab.isIncognito) Color(0xFF242424) else Color(0xFF292929)
+    val chromeOmniboxBg = if (activeTab.isIncognito) Color(0xFF181818) else Color(0xFF1B1B1B)
+    val chromeDivider = Color(0xFF3A3A3A)
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Chrome Tab Strip (Regular + Incognito tabs)
+            // 1. Authentic Chrome Tab Strip (curved-top active tab merges seamlessly into #292929 toolbar)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
-                    .background(incognitoStripBg)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(40.dp)
+                    .background(chromeStripBg)
+                    .padding(start = 8.dp, end = 8.dp, top = 6.dp),
+                verticalAlignment = Alignment.Bottom
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    tabs.forEach { tab ->
+                    tabs.forEachIndexed { idx, tab ->
                         val isSelected = tab.id == activeTab.id
-                        val tabShape = RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+                        val nextSelected = tabs.getOrNull(idx + 1)?.id == activeTab.id
+                        val tabShape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 0.dp, bottomEnd = 0.dp)
                         Row(
                             modifier = Modifier
-                                .width(180.dp)
-                                .height(30.dp)
+                                .width(196.dp)
+                                .height(34.dp)
                                 .clip(tabShape)
                                 .background(
-                                    when {
-                                        isSelected && tab.isIncognito -> Color(0xFF342254)
-                                        isSelected -> MaterialTheme.colorScheme.surface
-                                        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.35f)
-                                    }
+                                    if (isSelected) chromeToolbarBg
+                                    else Color.Transparent
                                 )
-                                .desktopHover(tabShape, Color.White.copy(alpha = 0.08f))
+                                .desktopHover(
+                                    tabShape,
+                                    if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.08f)
+                                )
                                 .clickable {
                                     activeTabId = tab.id
                                     showHistoryPanel = false
                                     showBookmarksPanel = false
                                     showDownloadsPanel = false
                                 }
-                                .padding(horizontal = 8.dp)
+                                .padding(horizontal = 10.dp)
                                 .testTag("browser_tab_${tab.id}"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             when {
-                                tab.isLoading -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(13.dp))
+                                tab.isLoading -> CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 tab.isIncognito -> Icon(
                                     Icons.Rounded.PrivacyTip,
                                     contentDescription = "Incognito",
-                                    tint = Color(0xFFC084FC),
-                                    modifier = Modifier.size(14.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 !tab.faviconUrl.isNullOrBlank() -> WebAppIconBadge(
                                     iconUrl = tab.faviconUrl,
@@ -337,8 +345,8 @@ fun BansifyBrowserApp(
                                 else -> Icon(
                                     Icons.Rounded.Public,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    tint = Color(0xFFB8B8B8),
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
 
@@ -347,69 +355,115 @@ fun BansifyBrowserApp(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                 ),
-                                color = if (tab.isIncognito) Color(0xFFF3E8FF) else MaterialTheme.colorScheme.onSurface,
+                                color = if (isSelected) Color.White else Color(0xFFC2C2C2),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
 
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close tab",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Box(
                                 modifier = Modifier
-                                    .size(14.dp)
-                                    .clickable { closeTab(tab.id) }
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .desktopHover(CircleShape, Color.White.copy(alpha = 0.14f))
+                                    .clickable { closeTab(tab.id) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close tab",
+                                    tint = if (isSelected) Color.White.copy(alpha = 0.85f) else Color(0xFF9E9E9E),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                        if (!isSelected && !nextSelected && idx < tabs.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(bottom = 8.dp)
+                                    .width(1.dp)
+                                    .height(16.dp)
+                                    .background(Color(0xFF3A3A3A))
                             )
                         }
                     }
 
-                    IconButton(
-                        onClick = { openNewTab(incognito = false) },
-                        modifier = Modifier.size(28.dp).testTag("browser_new_tab_button")
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    // Chrome Circular '+' New Tab Button
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 4.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .desktopHover(CircleShape, Color.White.copy(alpha = 0.12f))
+                            .clickable { openNewTab(incognito = false) }
+                            .testTag("browser_new_tab_button"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New Tab", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "New Tab", tint = Color.White, modifier = Modifier.size(17.dp))
                     }
 
                     // Quick Incognito Tab Button
-                    IconButton(
-                        onClick = { openNewTab(incognito = true) },
-                        modifier = Modifier.size(28.dp).testTag("browser_new_incognito_button")
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 4.dp, start = 2.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .desktopHover(CircleShape, Color.White.copy(alpha = 0.12f))
+                            .clickable { openNewTab(incognito = true) }
+                            .testTag("browser_new_incognito_button"),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.PrivacyTip,
                             contentDescription = "New Incognito Tab",
-                            tint = Color(0xFFC084FC),
+                            tint = Color(0xFFC8C8C8),
                             modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            // 2. Chrome Omnibox Toolbar with AdBlock Shield + Downloads + Install WebApp
+            // 2. Authentic Chrome Navigation & Pill Omnibox Toolbar (#292929)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
-                    .background(if (activeTab.isIncognito) Color(0xFF231938) else MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 6.dp),
+                    .height(46.dp)
+                    .background(chromeToolbarBg)
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                IconButton(onClick = { webViews[activeTab.id]?.goBack() }, enabled = activeTab.canGoBack, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
+                IconButton(onClick = { webViews[activeTab.id]?.goBack() }, enabled = activeTab.canGoBack, modifier = Modifier.size(34.dp).clip(CircleShape).desktopHover(CircleShape, Color.White.copy(alpha = 0.10f))) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (activeTab.canGoBack) Color.White else Color.White.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
-                IconButton(onClick = { webViews[activeTab.id]?.goForward() }, enabled = activeTab.canGoForward, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(18.dp))
+                IconButton(onClick = { webViews[activeTab.id]?.goForward() }, enabled = activeTab.canGoForward, modifier = Modifier.size(34.dp).clip(CircleShape).desktopHover(CircleShape, Color.White.copy(alpha = 0.10f))) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Forward",
+                        tint = if (activeTab.canGoForward) Color.White else Color.White.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
                 IconButton(
                     onClick = {
                         if (activeTab.isLoading) webViews[activeTab.id]?.stopLoading()
                         else webViews[activeTab.id]?.reload()
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(34.dp).clip(CircleShape).desktopHover(CircleShape, Color.White.copy(alpha = 0.10f))
                 ) {
-                    Icon(if (activeTab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh, contentDescription = "Reload", modifier = Modifier.size(18.dp))
+                    Icon(
+                        if (activeTab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                        contentDescription = "Reload",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
                 IconButton(
                     onClick = {
@@ -418,31 +472,31 @@ fun BansifyBrowserApp(
                         }
                         addressInput = ""
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(34.dp).clip(CircleShape).desktopHover(CircleShape, Color.White.copy(alpha = 0.10f))
                 ) {
-                    Icon(Icons.Rounded.Home, contentDescription = "Home", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Home, contentDescription = "Home", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
 
-                // Rounded Chrome Omnibox
+                // Full-Pill Chrome Omnibox (#1B1B1B) with inline Install WebApp + Bookmark Star inside the right edge
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .height(34.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
-                        .padding(horizontal = 10.dp),
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(chromeOmniboxBg)
+                        .border(1.dp, Color(0xFF3E3E3E), RoundedCornerShape(17.dp))
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = if (activeTab.isIncognito) Icons.Rounded.PrivacyTip
                         else if (activeTab.url.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Search,
                         contentDescription = "Security status",
                         tint = when {
-                            activeTab.isIncognito -> Color(0xFFC084FC)
+                            activeTab.isIncognito -> Color.White
                             activeTab.url.startsWith("https://") -> Color(0xFF22C55E)
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> Color(0xFFB0B0B0)
                         },
                         modifier = Modifier.size(15.dp)
                     )
@@ -452,7 +506,7 @@ fun BansifyBrowserApp(
                         onValueChange = { addressInput = it },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = Color.White,
                             fontFamily = JetBrainsMonoFontFamily
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -463,9 +517,9 @@ fun BansifyBrowserApp(
                                 if (addressInput.isEmpty()) {
                                     Text(
                                         text = if (activeTab.isIncognito) "Private browsing — history is not saved..."
-                                        else "Search Google or type a website URL...",
+                                        else "Search Google or type a URL",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = Color(0xFF9E9E9E)
                                     )
                                 }
                                 inner()
@@ -474,16 +528,48 @@ fun BansifyBrowserApp(
                         modifier = Modifier.weight(1f).testTag("browser_omnibox_input")
                     )
 
-                    if (activeTab.url.isNotBlank()) {
+                    // Inline Chrome Omnibox Install-as-App icon
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .desktopHover(CircleShape, Color.White.copy(alpha = 0.12f))
+                            .clickable { showInstallDialog = true }
+                            .testTag("browser_install_webapp_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                            contentDescription = "Bookmark page",
-                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp).clickable {
-                                val host = WebMetadataFetcher.extractHost(activeTab.url)
-                                onToggleBookmark(activeTab.title, activeTab.url, activeTab.faviconUrl ?: WebMetadataFetcher.buildGoogleFaviconUrl(host))
-                            }
+                            imageVector = Icons.Rounded.InstallDesktop,
+                            contentDescription = "Install Website as Desktop App",
+                            tint = Color(0xFFD0D0D0),
+                            modifier = Modifier.size(16.dp)
                         )
+                    }
+
+                    // Inline Chrome Omnibox Bookmark Star
+                    if (activeTab.url.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .desktopHover(CircleShape, Color.White.copy(alpha = 0.12f))
+                                .clickable {
+                                    val host = WebMetadataFetcher.extractHost(activeTab.url)
+                                    onToggleBookmark(
+                                        activeTab.title,
+                                        activeTab.url,
+                                        activeTab.faviconUrl ?: WebMetadataFetcher.buildGoogleFaviconUrl(host)
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = "Bookmark page",
+                                tint = if (isBookmarked) MaterialTheme.colorScheme.primary else Color(0xFFD0D0D0),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
 
@@ -493,8 +579,8 @@ fun BansifyBrowserApp(
                         .height(30.dp)
                         .clip(RoundedCornerShape(15.dp))
                         .background(
-                            if (adBlockerEnabled) Color(0xFF16C784).copy(alpha = 0.20f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            if (adBlockerEnabled) Color(0xFF16C784).copy(alpha = 0.22f)
+                            else Color(0xFF353535)
                         )
                         .clickable(onClick = onToggleAdBlocker)
                         .padding(horizontal = 8.dp)
@@ -505,14 +591,14 @@ fun BansifyBrowserApp(
                     Icon(
                         imageVector = Icons.Rounded.Shield,
                         contentDescription = "Ad & Popup Blocker",
-                        tint = if (adBlockerEnabled) Color(0xFF16C784) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (adBlockerEnabled) Color(0xFF22C55E) else Color(0xFFB8B8B8),
                         modifier = Modifier.size(15.dp)
                     )
                     if (adBlockerEnabled && activeTab.blockedAdsCount > 0) {
                         Text(
                             text = "${activeTab.blockedAdsCount}",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color(0xFF16C784)
+                            color = Color(0xFF22C55E)
                         )
                     }
                 }
@@ -524,26 +610,13 @@ fun BansifyBrowserApp(
                         showHistoryPanel = false
                         showBookmarksPanel = false
                     },
-                    modifier = Modifier.size(34.dp).testTag("browser_downloads_button")
+                    modifier = Modifier.size(34.dp).clip(CircleShape).desktopHover(CircleShape, Color.White.copy(alpha = 0.10f)).testTag("browser_downloads_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Download,
                         contentDescription = "Downloads Manager",
-                        tint = if (showDownloadsPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        tint = if (showDownloadsPanel) MaterialTheme.colorScheme.primary else Color.White,
                         modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // Install Website as Desktop App Button
-                IconButton(
-                    onClick = { showInstallDialog = true },
-                    modifier = Modifier.size(34.dp).testTag("browser_install_webapp_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.InstallDesktop,
-                        contentDescription = "Install Website as Desktop App",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
                     )
                 }
 
@@ -559,20 +632,23 @@ fun BansifyBrowserApp(
                             wv.reload()
                         }
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(34.dp).clip(CircleShape).desktopHover(CircleShape, Color.White.copy(alpha = 0.10f))
                 ) {
                     Icon(
                         imageVector = if (activeTab.desktopMode) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid,
                         contentDescription = "Toggle Desktop Site",
-                        tint = if (activeTab.desktopMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (activeTab.desktopMode) Color.White else Color(0xFF9E9E9E),
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
                 // 3-Dot Chrome Menu
                 Box {
-                    IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(34.dp).testTag("browser_menu_button")) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "Browser Menu", modifier = Modifier.size(18.dp))
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier.size(34.dp).clip(CircleShape).desktopHover(CircleShape, Color.White.copy(alpha = 0.10f)).testTag("browser_menu_button")
+                    ) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Browser Menu", tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
                         DropdownMenuItem(
@@ -629,49 +705,49 @@ fun BansifyBrowserApp(
                 }
             }
 
-            // 3. Bookmarks Bar
+            // 3. Slim Chrome Bookmarks Bar (#292929)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(28.dp)
-                    .background(MaterialTheme.colorScheme.surface)
+                    .height(30.dp)
+                    .background(chromeToolbarBg)
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (bookmarks.isEmpty()) {
-                    defaultSpeedDial.take(5).forEach { site ->
+                    defaultSpeedDial.take(6).forEach { site ->
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .desktopHover(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .desktopHover(RoundedCornerShape(12.dp), Color.White.copy(alpha = 0.10f))
                                 .clickable { navigateCurrentTab(site.url) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             WebAppIconBadge(
                                 iconUrl = WebMetadataFetcher.buildGoogleFaviconUrl(WebMetadataFetcher.extractHost(site.url)),
                                 accentColor = Color(site.accentHex),
                                 size = 14.dp
                             )
-                            Text(site.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(site.name, style = MaterialTheme.typography.labelSmall, color = Color(0xFFE0E0E0))
                         }
                     }
                 } else {
                     bookmarks.forEach { bm ->
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .desktopHover(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .desktopHover(RoundedCornerShape(12.dp), Color.White.copy(alpha = 0.10f))
                                 .clickable { navigateCurrentTab(bm.url) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             WebAppIconBadge(iconUrl = bm.faviconUrl, accentColor = MaterialTheme.colorScheme.primary, size = 14.dp)
-                            Text(bm.title.take(22), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                            Text(bm.title.take(22), style = MaterialTheme.typography.labelSmall, color = Color.White)
                         }
                     }
                 }
@@ -680,7 +756,7 @@ fun BansifyBrowserApp(
             if (activeTab.isLoading && activeTab.progress in 1..99) {
                 LinearProgressIndicator(progress = { activeTab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp))
             } else {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = chromeDivider)
             }
 
             // 4. Browser Viewport
@@ -1028,44 +1104,68 @@ private fun ChromeNewTabPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isIncognito) Color(0xFF171124) else MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .background(if (isIncognito) Color(0xFF1A1A1A) else MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 24.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = if (isIncognito) "Bansify Incognito" else "Bansify Browser",
+            text = if (isIncognito) "Incognito Mode" else "Bansify Browser",
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            color = if (isIncognito) Color(0xFFC084FC) else MaterialTheme.colorScheme.primary
+            color = Color.White
         )
         Text(
-            text = if (isIncognito) "Private session active • Pages visited in this tab are not recorded in History"
+            text = if (isIncognito) "Private session active • Pages visited here are not recorded in History"
             else "Ad & Popup Blocker active • Downloads to C:\\Downloads • Install any site as a Windows app",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(0.75f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Search Google or enter URL (e.g. youtube.com)") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { onSearchOrUrl(query) }),
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(23.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(23.dp))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = Color(0xFFB8B8B8), modifier = Modifier.size(20.dp))
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { onSearchOrUrl(query) }),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "Search Google or type a URL",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFF9E9E9E)
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Button(
                 onClick = onInstallCustomClick,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.testTag("ntp_install_custom_app")
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.height(46.dp).testTag("ntp_install_custom_app")
             ) {
                 Icon(Icons.Rounded.InstallDesktop, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1073,7 +1173,7 @@ private fun ChromeNewTabPage(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 104.dp),
@@ -1087,7 +1187,7 @@ private fun ChromeNewTabPage(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .desktopHover(RoundedCornerShape(12.dp))
+                        .desktopHover(RoundedCornerShape(12.dp), Color.White.copy(alpha = 0.08f))
                         .clickable { onSearchOrUrl(site.url) }
                         .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1095,10 +1195,10 @@ private fun ChromeNewTabPage(
                     WebAppIconBadge(
                         iconUrl = WebMetadataFetcher.buildGoogleFaviconUrl(WebMetadataFetcher.extractHost(site.url)),
                         accentColor = Color(site.accentHex),
-                        size = 40.dp
+                        size = 42.dp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(site.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(site.name, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
 
@@ -1106,15 +1206,15 @@ private fun ChromeNewTabPage(
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-                        .desktopHover(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .desktopHover(RoundedCornerShape(12.dp), Color.White.copy(alpha = 0.10f))
                         .clickable { onOpenWebApp(app) }
                         .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    WebAppIconBadge(iconUrl = app.iconUrl, accentColor = Color(app.accentHex), size = 40.dp)
+                    WebAppIconBadge(iconUrl = app.iconUrl, accentColor = Color(app.accentHex), size = 42.dp)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(app.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(app.name, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }
             }
         }

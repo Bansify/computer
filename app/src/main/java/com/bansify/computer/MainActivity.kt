@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.bansify.computer.model.WindowSnapState
+import com.bansify.computer.service.BansifyAccessibilityService
 import com.bansify.computer.ui.desktop.BansifyDesktopScreen
 import com.bansify.computer.viewmodel.DesktopViewModel
 
@@ -20,6 +21,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingShortcutIntent(intent)
         setContent {
             BansifyDesktopScreen(viewModel = desktopViewModel)
         }
@@ -28,7 +30,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        desktopViewModel.onHomeButtonPressed()
+        if (!handleIncomingShortcutIntent(intent)) {
+            desktopViewModel.onHomeButtonPressed()
+        }
+    }
+
+    private fun handleIncomingShortcutIntent(intent: Intent?): Boolean {
+        val type = intent?.getStringExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TYPE)
+        val target = intent?.getStringExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TARGET)
+        if (!type.isNullOrBlank() && !target.isNullOrBlank()) {
+            intent.removeExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TYPE)
+            intent.removeExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TARGET)
+            desktopViewModel.handleShortcutLaunchExtras(type, target)
+            return true
+        }
+        return false
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -57,6 +73,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val state = desktopViewModel.uiState.value
+            val noModifiers = !metaHeld && !event.isCtrlPressed && !event.isAltPressed && !event.isShiftPressed
 
             when {
                 // Confirm Alt+Tab selection with Enter
@@ -69,6 +86,13 @@ class MainActivity : ComponentActivity() {
                 code == KeyEvent.KEYCODE_F1 -> {
                     desktopViewModel.toggleStartMenu()
                     return true
+                }
+
+                // User-assigned F2–F12 custom app shortcuts (desktop fallback when Accessibility is off)
+                noModifiers && code in KeyEvent.KEYCODE_F2..KeyEvent.KEYCODE_F12 -> {
+                    if (event.repeatCount == 0 && desktopViewModel.handleCustomShortcutKey(code)) {
+                        return true
+                    }
                 }
 
                 // Win + R or Ctrl + R opens Classic Windows Run Dialog
@@ -132,12 +156,12 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
 
-                // Hardware Volume Keys: pass through to Android / HDMI-CEC audio while syncing our Volume OSD
+                // Hardware Volume Keys: explicitly adjust TV/Set-Top Box media volume and show OSD
                 code == KeyEvent.KEYCODE_VOLUME_UP ||
                     code == KeyEvent.KEYCODE_VOLUME_DOWN ||
                     code == KeyEvent.KEYCODE_VOLUME_MUTE -> {
-                    desktopViewModel.syncVolumeAndShowOsd()
-                    return false
+                    desktopViewModel.adjustHardwareVolume(code)
+                    return true
                 }
 
                 // Escape closes any open Start/QuickSettings/TaskView/Run/Clipboard/AltTab/Power overlay
@@ -160,6 +184,12 @@ class MainActivity : ComponentActivity() {
                 if (shouldToggleStart) {
                     desktopViewModel.toggleStartMenu()
                 }
+                return true
+            }
+            if (code == KeyEvent.KEYCODE_VOLUME_UP ||
+                code == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                code == KeyEvent.KEYCODE_VOLUME_MUTE
+            ) {
                 return true
             }
         }

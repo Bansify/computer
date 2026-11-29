@@ -2,31 +2,33 @@ package com.bansify.computer.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Fluent Windows 11 Dark Palette (Mica & Acrylic inspired)
-val WinDarkCanvas = Color(0xFF0A0F1A)
-val WinDarkSurface = Color(0xFF181D27)
-val WinDarkSurfaceElevated = Color(0xFF202634)
-val WinDarkSurfaceVariant = Color(0xFF283042)
-val WinDarkBorder = Color(0xFF343E54)
-val WinDarkTextPrimary = Color(0xFFF3F6FC)
-val WinDarkTextSecondary = Color(0xFFA9B4C9)
+// Unified Neutral Charcoal Dark Palette anchored at #212121 (zero blue tint, high-contrast white text)
+val WinDarkCanvas = Color(0xFF171717)          // Deepest chrome, Chrome tab strip, outer canvas
+val WinDarkSurface = Color(0xFF212121)         // Primary app & window body background
+val WinDarkSurfaceElevated = Color(0xFF292929) // Elevated cards, active titlebar, sidebars, taskbar
+val WinDarkSurfaceVariant = Color(0xFF323232)  // Input pills, search bar, chips, secondary containers
+val WinDarkSurfaceHover = Color(0xFF3A3A3A)    // Hover states, active pills, highest container
+val WinDarkBorder = Color(0xFF3E3E3E)          // Subtle crisp divider & inactive window border
+val WinDarkBorderActive = Color(0xFF525252)    // Active window border rim
+val WinDarkTextPrimary = Color(0xFFFFFFFF)     // Pure white primary text for living-room TV legibility
+val WinDarkTextSecondary = Color(0xFFB8B8B8)   // Clean neutral silver secondary labels
 
-// Fluent Windows 11 Light Palette
-val WinLightCanvas = Color(0xFFEAF0F8)
-val WinLightSurface = Color(0xFFF6F8FC)
+// Clean Neutral Light Palette
+val WinLightCanvas = Color(0xFFECECEC)
+val WinLightSurface = Color(0xFFF6F6F6)
 val WinLightSurfaceElevated = Color(0xFFFFFFFF)
-val WinLightSurfaceVariant = Color(0xFFE6ECF5)
-val WinLightBorder = Color(0xFFCFD8E6)
-val WinLightTextPrimary = Color(0xFF141923)
-val WinLightTextSecondary = Color(0xFF556277)
+val WinLightSurfaceVariant = Color(0xFFE6E6E6)
+val WinLightBorder = Color(0xFFD0D0D0)
+val WinLightTextPrimary = Color(0xFF141414)
+val WinLightTextSecondary = Color(0xFF5C5C5C)
 
-// Selectable Accent Colors
-val AccentBlue = Color(0xFF3898FF)
-val AccentCyan = Color(0xFF00C2E0)
-val AccentIndigo = Color(0xFF6B7CFF)
-val AccentEmerald = Color(0xFF16C784)
-val AccentAmber = Color(0xFFF5A524)
-val AccentRose = Color(0xFFF45B7A)
+// Selectable Accent Colors (balanced for crisp pure-white text contrast)
+val AccentBlue = Color(0xFF1E7AE8)
+val AccentCyan = Color(0xFF0099B8)
+val AccentIndigo = Color(0xFF5663E6)
+val AccentEmerald = Color(0xFF12A36A)
+val AccentAmber = Color(0xFFD97706)
+val AccentRose = Color(0xFFE11D48)
 
 // Window Control & Semantic Colors
 val WinCloseRed = Color(0xFFE81123)

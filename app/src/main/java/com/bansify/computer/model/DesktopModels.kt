@@ -121,14 +121,44 @@ enum class WallpaperOption(val id: String, val label: String) {
 }
 
 enum class DesktopIconSize(val id: String, val label: String, val boxDp: Float, val iconDp: Float) {
-    SMALL("small", "Small icons", 76f, 34f),
-    MEDIUM("medium", "Medium icons", 90f, 42f),
-    LARGE("large", "Large icons", 106f, 52f);
+    SMALL("small", "Small icons", 82f, 46f),
+    MEDIUM("medium", "Medium icons", 96f, 58f),
+    LARGE("large", "Large icons", 112f, 70f);
 
     companion object {
         fun fromId(id: String): DesktopIconSize = entries.firstOrNull { it.id == id } ?: MEDIUM
     }
 }
+
+enum class ShortcutTargetType {
+    SYSTEM,
+    WEB_APP,
+    ANDROID_APP
+}
+
+data class CustomShortcutBinding(
+    val keyCode: Int,
+    val targetType: ShortcutTargetType,
+    val targetId: String,
+    val label: String
+)
+
+val ASSIGNABLE_FUNCTION_KEYS: List<Pair<Int, String>> = listOf(
+    android.view.KeyEvent.KEYCODE_F2 to "F2",
+    android.view.KeyEvent.KEYCODE_F3 to "F3",
+    android.view.KeyEvent.KEYCODE_F4 to "F4",
+    android.view.KeyEvent.KEYCODE_F5 to "F5",
+    android.view.KeyEvent.KEYCODE_F6 to "F6",
+    android.view.KeyEvent.KEYCODE_F7 to "F7",
+    android.view.KeyEvent.KEYCODE_F8 to "F8",
+    android.view.KeyEvent.KEYCODE_F9 to "F9",
+    android.view.KeyEvent.KEYCODE_F10 to "F10",
+    android.view.KeyEvent.KEYCODE_F11 to "F11",
+    android.view.KeyEvent.KEYCODE_F12 to "F12"
+)
+
+fun shortcutKeyLabel(keyCode: Int): String =
+    ASSIGNABLE_FUNCTION_KEYS.firstOrNull { it.first == keyCode }?.second ?: "Key $keyCode"
 
 data class DesktopSettings(
     val darkTheme: Boolean = true,
@@ -150,7 +180,8 @@ data class DesktopSettings(
     val acrylicDepthEnabled: Boolean = true,
     val lockPinHash: String = "",
     val userName: String = "Bansify User",
-    val computerName: String = "BANSIFY-PC"
+    val computerName: String = "BANSIFY-PC",
+    val customShortcuts: List<CustomShortcutBinding> = emptyList()
 )
 
 data class SystemTelemetry(

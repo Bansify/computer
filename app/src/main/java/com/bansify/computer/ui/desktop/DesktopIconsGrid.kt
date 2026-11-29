@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -124,7 +125,7 @@ fun DesktopIconsLayer(
     val androidByPkg = remember(allAndroidApps) { allAndroidApps.associateBy { it.packageName } }
     val posMap = remember(savedPositions) { savedPositions.associateBy { it.iconId } }
 
-    val shortcuts = remember(installedWebApps, pinnedAndroidApps, androidByPkg) {
+    val shortcuts = remember(installedWebApps, allAndroidApps, pinnedAndroidApps, androidByPkg) {
         val builtIn = listOf(
             DesktopShortcutItem("sys_pc", "This PC", AppKind.FILE_EXPLORER),
             DesktopShortcutItem("sys_store", "Bansify Store", AppKind.BANSIFY_STORE),
@@ -148,17 +149,40 @@ fun DesktopIconsLayer(
                     webApp = app
                 )
             }
-        val androidShortcuts = pinnedAndroidApps
-            .filter { it.pinnedToDesktop }
-            .map { pinned ->
-                DesktopShortcutItem(
-                    id = "and_${pinned.packageName}",
-                    label = pinned.label,
-                    kind = null,
-                    androidPackage = pinned.packageName,
-                    androidIcon = androidByPkg[pinned.packageName]?.icon
-                )
+        // Automatically display ALL installed Android & TV apps on the desktop alongside Bansify apps
+        val seenPackages = mutableSetOf<String>()
+        val androidShortcuts = buildList {
+            // Preserve explicitly pinned apps first, then append all remaining installed Android apps alphabetically
+            pinnedAndroidApps
+                .filter { it.pinnedToDesktop }
+                .forEach { pinned ->
+                    if (seenPackages.add(pinned.packageName)) {
+                        val live = androidByPkg[pinned.packageName]
+                        add(
+                            DesktopShortcutItem(
+                                id = "and_${pinned.packageName}",
+                                label = live?.label ?: pinned.label,
+                                kind = null,
+                                androidPackage = pinned.packageName,
+                                androidIcon = live?.icon
+                            )
+                        )
+                    }
+                }
+            allAndroidApps.forEach { app ->
+                if (seenPackages.add(app.packageName)) {
+                    add(
+                        DesktopShortcutItem(
+                            id = "and_${app.packageName}",
+                            label = app.label,
+                            kind = null,
+                            androidPackage = app.packageName,
+                            androidIcon = app.icon
+                        )
+                    )
+                }
             }
+        }
         builtIn + webShortcuts + androidShortcuts
     }
 
@@ -170,6 +194,8 @@ fun DesktopIconsLayer(
         }
     }
 
+    val rootInteractionSource = remember { MutableInteractionSource() }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -178,6 +204,8 @@ fun DesktopIconsLayer(
                 showDesktopMenu = true
             }
             .combinedClickable(
+                interactionSource = rootInteractionSource,
+                indication = null,
                 onClick = {
                     selectedIds = emptySet()
                     onDesktopBlankTap()
@@ -190,17 +218,17 @@ fun DesktopIconsLayer(
     ) {
         val areaW = maxWidth.value
         val areaH = maxHeight.value
-        val cellW = iconSize.boxDp + 10f
-        val cellH = iconSize.boxDp + 12f
-        val rowsPerColumn = ((areaH - 24f) / cellH).toInt().coerceAtLeast(3)
+        val cellW = iconSize.boxDp + 4f
+        val cellH = iconSize.boxDp + 6f
+        val rowsPerColumn = ((areaH - 16f) / cellH).toInt().coerceAtLeast(3)
 
         val resolvedPositions = remember(shortcuts, posMap, rowsPerColumn, cellW, cellH, areaW, areaH, iconSize) {
             shortcuts.mapIndexed { idx, item ->
                 val defaultCol = idx / rowsPerColumn
                 val defaultRow = idx % rowsPerColumn
                 val saved = posMap[item.id]
-                val rawX = saved?.xDp ?: (12f + defaultCol * cellW)
-                val rawY = saved?.yDp ?: (12f + defaultRow * cellH)
+                val rawX = saved?.xDp ?: (10f + defaultCol * cellW)
+                val rawY = saved?.yDp ?: (10f + defaultRow * cellH)
                 item.id to Offset(
                     rawX.coerceIn(8f, (areaW - iconSize.boxDp - 8f).coerceAtLeast(8f)),
                     rawY.coerceIn(8f, (areaH - iconSize.boxDp - 8f).coerceAtLeast(8f))
@@ -475,6 +503,8 @@ private fun DraggableDesktopShortcutTile(
                     )
                 }
                 .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
                     onClick = { if (singleClickToOpen) onOpen() else onSelect() },
                     onDoubleClick = onOpen,
                     onLongClick = {
@@ -482,7 +512,7 @@ private fun DraggableDesktopShortcutTile(
                         showItemMenu = true
                     }
                 )
-                .padding(horizontal = 6.dp, vertical = 7.dp)
+                .padding(horizontal = 4.dp, vertical = 5.dp)
                 .testTag("desktop_icon_${item.id}"),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {

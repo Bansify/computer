@@ -147,17 +147,17 @@ fun WindowsTaskbar(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        MaterialTheme.colorScheme.surface.copy(alpha = if (settings.acrylicDepthEnabled) 0.84f else 0.96f),
-                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (settings.acrylicDepthEnabled) 0.93f else 1f)
+                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (settings.acrylicDepthEnabled) 0.90f else 0.98f),
+                        MaterialTheme.colorScheme.surface.copy(alpha = if (settings.acrylicDepthEnabled) 0.96f else 1f)
                     )
                 )
             )
-            .border(width = 1.dp, color = Color.White.copy(alpha = 0.14f))
+            .border(width = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
             .navigationBarsPadding()
-            .height(52.dp)
-            .padding(horizontal = 8.dp),
+            .height(56.dp)
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Zone 1: Left-Corner Windows 11 Widgets & Live PC Status Pill (shown when centered on wide TV/desktop)
         if (settings.centerTaskbar && !compactWidth) {
@@ -222,38 +222,57 @@ fun WindowsTaskbar(
                     onClick = onStartClick,
                     testTag = "taskbar_start_button"
                 ) {
-                    BansifyLogoIcon(size = 24.dp)
+                    BansifyLogoIcon(size = 28.dp)
                 }
             }
 
-            // Search Pill
+            // Wide Windows 11 Search Bar Pill (opens Start Search overlay)
             if (!compactWidth) {
-                WindowsTooltipAnchor(tooltip = "Search Apps & Web") {
+                WindowsTooltipAnchor(tooltip = "Search Apps, Android Apps & Web (Win / F1)") {
                     Row(
                         modifier = Modifier
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                            .desktopHover(RoundedCornerShape(18.dp), Color.White.copy(alpha = 0.12f))
-                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                            .width(256.dp)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(19.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f))
+                            .desktopHover(RoundedCornerShape(19.dp), Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.85f), RoundedCornerShape(19.dp))
                             .clickable(onClick = onSearchClick)
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = 14.dp)
                             .testTag("taskbar_search_button"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
                         )
-                        Text("Search", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = "Search apps, Android apps & web...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = "F1",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             } else {
                 TaskbarIconSlot(false, false, false, onSearchClick, "taskbar_search_button") {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(22.dp))
                 }
             }
 
@@ -316,7 +335,7 @@ fun WindowsTaskbar(
                     onCloseWindow = onCloseWindow,
                     testTag = "taskbar_app_${kind.name.lowercase()}"
                 ) {
-                    SystemAppIconBadge(kind = kind, size = 28.dp)
+                    SystemAppIconBadge(kind = kind, size = 38.dp)
                 }
             }
 
@@ -338,7 +357,7 @@ fun WindowsTaskbar(
                     onCloseWindow = onCloseWindow,
                     testTag = "taskbar_webapp_${webApp.id}"
                 ) {
-                    WebAppIconBadge(iconUrl = webApp.iconUrl, accentColor = Color(webApp.accentHex), size = 28.dp)
+                    WebAppIconBadge(iconUrl = webApp.iconUrl, accentColor = Color(webApp.accentHex), size = 38.dp)
                 }
             }
 
@@ -365,7 +384,7 @@ fun WindowsTaskbar(
                     ) {
                         SystemAppIconBadge(
                             kind = win.kind,
-                            size = 28.dp,
+                            size = 38.dp,
                             webAppIconUrl = win.webAppIconUrl,
                             webAppAccentHex = win.webAppAccentHex
                         )
@@ -749,15 +768,15 @@ private fun TaskbarIconSlot(
     onRightClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
-            .size(width = 44.dp, height = 42.dp)
+            .size(width = 46.dp, height = 46.dp)
             .clip(shape)
             .background(
                 when {
-                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                    hasIndicator -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                    isSelected -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f)
+                    hasIndicator -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                     else -> Color.Transparent
                 }
             )
@@ -772,8 +791,8 @@ private fun TaskbarIconSlot(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 2.dp)
-                    .width(if (isActiveWindow) 18.dp else 6.dp)
+                    .padding(bottom = 1.dp)
+                    .width(if (isActiveWindow) 20.dp else 7.dp)
                     .height(3.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(

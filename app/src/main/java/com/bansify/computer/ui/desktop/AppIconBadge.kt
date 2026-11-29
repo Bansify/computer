@@ -11,9 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -49,12 +47,12 @@ import com.bansify.computer.model.AppKind
 @Composable
 fun BansifyLogoIcon(
     modifier: Modifier = Modifier,
-    size: Dp = 24.dp
+    size: Dp = 26.dp
 ) {
     ComposeCanvas(modifier = modifier.size(size)) {
         val gap = this.size.width * 0.08f
         val cell = (this.size.width - gap) / 2f
-        val radius = CornerRadius(cell * 0.18f, cell * 0.18f)
+        val radius = CornerRadius(cell * 0.20f, cell * 0.20f)
 
         drawRoundRect(
             brush = Brush.linearGradient(listOf(Color(0xFF4CC9FF), Color(0xFF2589FF))),
@@ -86,9 +84,9 @@ fun BansifyLogoIcon(
 @Composable
 fun SystemAppIconBadge(
     kind: AppKind,
-    size: Dp = 36.dp,
+    size: Dp = 42.dp,
     webAppIconUrl: String? = null,
-    webAppAccentHex: Long = 0xFF3898FF,
+    webAppAccentHex: Long = 0xFF1E7AE8,
     modifier: Modifier = Modifier
 ) {
     if (kind == AppKind.WEB_APP) {
@@ -101,7 +99,7 @@ fun SystemAppIconBadge(
         return
     }
 
-    val shape = RoundedCornerShape(size * 0.26f)
+    val shape = RoundedCornerShape(size * 0.24f)
     val (colors, icon) = when (kind) {
         AppKind.BANSIFY_STORE -> Pair(
             listOf(Color(0xFF0EA5E9), Color(0xFF2563EB)),
@@ -116,7 +114,7 @@ fun SystemAppIconBadge(
             Icons.Rounded.Folder
         )
         AppKind.RECYCLE_BIN -> Pair(
-            listOf(Color(0xFF64748B), Color(0xFF334155)),
+            listOf(Color(0xFF6E6E6E), Color(0xFF444444)),
             Icons.Rounded.DeleteOutline
         )
         AppKind.NOTEPAD -> Pair(
@@ -124,11 +122,11 @@ fun SystemAppIconBadge(
             Icons.Rounded.Description
         )
         AppKind.CALCULATOR -> Pair(
-            listOf(Color(0xFF475569), Color(0xFF1E293B)),
+            listOf(Color(0xFF4A4A4A), Color(0xFF2C2C2C)),
             Icons.Rounded.Calculate
         )
         AppKind.TERMINAL -> Pair(
-            listOf(Color(0xFF111827), Color(0xFF030712)),
+            listOf(Color(0xFF333333), Color(0xFF181818)),
             Icons.Rounded.Terminal
         )
         AppKind.SETTINGS -> Pair(
@@ -148,7 +146,7 @@ fun SystemAppIconBadge(
             Icons.Rounded.PermMedia
         )
         AppKind.WEB_APP -> Pair(
-            listOf(Color(0xFF3898FF), Color(0xFF2563EB)),
+            listOf(Color(0xFF1E7AE8), Color(0xFF2563EB)),
             Icons.Rounded.Language
         )
     }
@@ -158,14 +156,14 @@ fun SystemAppIconBadge(
             .size(size)
             .clip(shape)
             .background(Brush.linearGradient(colors))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), shape),
+            .border(0.75.dp, Color.White.copy(alpha = 0.22f), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = kind.name,
             tint = Color.White,
-            modifier = Modifier.size(size * 0.58f)
+            modifier = Modifier.size(size * 0.68f)
         )
     }
 }
@@ -174,10 +172,10 @@ fun SystemAppIconBadge(
 fun WebAppIconBadge(
     iconUrl: String?,
     accentColor: Color,
-    size: Dp = 36.dp,
+    size: Dp = 42.dp,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(size * 0.26f)
+    val shape = RoundedCornerShape(size * 0.24f)
     Box(
         modifier = modifier
             .size(size)
@@ -185,29 +183,28 @@ fun WebAppIconBadge(
             .background(
                 Brush.linearGradient(
                     listOf(
-                        accentColor.copy(alpha = 0.28f),
-                        Color(0xFF111827).copy(alpha = 0.88f)
+                        accentColor.copy(alpha = 0.42f),
+                        Color(0xFF292929)
                     )
                 )
             )
-            .border(1.dp, accentColor.copy(alpha = 0.55f), shape),
+            .border(0.75.dp, Color.White.copy(alpha = 0.18f), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Rounded.Language,
             contentDescription = null,
-            tint = accentColor.copy(alpha = 0.85f),
-            modifier = Modifier.size(size * 0.52f)
+            tint = Color.White.copy(alpha = 0.88f),
+            modifier = Modifier.size(size * 0.62f)
         )
         if (!iconUrl.isNullOrBlank()) {
             AsyncImage(
                 model = iconUrl,
                 contentDescription = "Web app icon",
-                contentScale = ContentScale.Fit,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(size * 0.16f)
-                    .clip(RoundedCornerShape(size * 0.16f))
+                    .clip(shape)
             )
         }
     }
@@ -217,9 +214,10 @@ fun WebAppIconBadge(
 fun AndroidDrawableIcon(
     drawable: Drawable?,
     contentDescription: String,
-    size: Dp = 38.dp,
+    size: Dp = 46.dp,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(size * 0.24f)
     val bitmap = remember(drawable) { drawable?.toSafeBitmap() }
     if (bitmap != null) {
         Image(
@@ -227,14 +225,14 @@ fun AndroidDrawableIcon(
             contentDescription = contentDescription,
             modifier = modifier
                 .size(size)
-                .clip(RoundedCornerShape(size * 0.24f)),
+                .clip(shape),
             contentScale = ContentScale.Crop
         )
     } else {
         Box(
             modifier = modifier
                 .size(size)
-                .clip(CircleShape)
+                .clip(shape)
                 .background(Color(0xFF22C55E)),
             contentAlignment = Alignment.Center
         ) {
@@ -242,14 +240,14 @@ fun AndroidDrawableIcon(
                 imageVector = Icons.Rounded.Apps,
                 contentDescription = contentDescription,
                 tint = Color.White,
-                modifier = Modifier.size(size * 0.56f)
+                modifier = Modifier.size(size * 0.66f)
             )
         }
     }
 }
 
 private object AppIconBitmapCache {
-    private const val MAX_CACHE_BYTES = 6 * 1024 * 1024 // 6 MB cap for low-RAM Smart TVs
+    private const val MAX_CACHE_BYTES = 8 * 1024 * 1024 // 8 MB cap for crisp 128px TV icons
     private val cache = object : LruCache<Int, Bitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
@@ -262,14 +260,14 @@ private object AppIconBitmapCache {
         val rendered = runCatching {
             if (drawable is BitmapDrawable && drawable.bitmap != null && !drawable.bitmap.isRecycled) {
                 val src = drawable.bitmap
-                if (src.width <= 96 && src.height <= 96) {
+                if (src.width <= 128 && src.height <= 128) {
                     src
                 } else {
-                    Bitmap.createScaledBitmap(src, 96, 96, true)
+                    Bitmap.createScaledBitmap(src, 128, 128, true)
                 }
             } else {
-                val w = drawable.intrinsicWidth.coerceIn(48, 96)
-                val h = drawable.intrinsicHeight.coerceIn(48, 96)
+                val w = drawable.intrinsicWidth.coerceIn(64, 128)
+                val h = drawable.intrinsicHeight.coerceIn(64, 128)
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
                 drawable.setBounds(0, 0, canvas.width, canvas.height)

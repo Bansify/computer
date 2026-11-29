@@ -29,10 +29,12 @@ import com.bansify.computer.data.repository.FileSystemManager
 import com.bansify.computer.data.repository.SafeDownloadEngine
 import com.bansify.computer.data.repository.WebMetadataFetcher
 import com.bansify.computer.model.AppKind
+import com.bansify.computer.model.CustomShortcutBinding
 import com.bansify.computer.model.DesktopIconSize
 import com.bansify.computer.model.DesktopSettings
 import com.bansify.computer.model.DesktopWindow
 import com.bansify.computer.model.InstalledAndroidApp
+import com.bansify.computer.model.ShortcutTargetType
 import com.bansify.computer.model.StoreCatalogApp
 import com.bansify.computer.model.SystemNotification
 import com.bansify.computer.model.SystemTelemetry
@@ -40,6 +42,8 @@ import com.bansify.computer.model.VirtualDesktop
 import com.bansify.computer.model.WallpaperOption
 import com.bansify.computer.model.WindowSnapState
 import com.bansify.computer.model.WorkspacePreset
+import com.bansify.computer.model.shortcutKeyLabel
+import com.bansify.computer.service.BansifyAccessibilityService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -197,6 +201,11 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
+        viewModelScope.launch {
+            BansifyAccessibilityService.volumeKeyEvents.collect {
+                syncVolumeAndShowOsd()
+            }
+        }
     }
 
     override fun onCleared() {
@@ -350,21 +359,34 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         val clamped = percent.coerceIn(0, 100)
         val target = ((clamped * maxVol) / 100).coerceIn(0, maxVol)
         runCatching {
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
             _telemetry.update { it.copy(volumePercent = clamped) }
             showVolumeOsd()
         }
     }
 
+    fun adjustHardwareVolume(keyCode: Int) {
+        val ctx = getApplication<Application>()
+        val updated = BansifyAccessibilityService.adjustTvVolume(ctx, keyCode)
+        if (updated != null) {
+            _telemetry.update { it.copy(volumePercent = updated) }
+            showVolumeOsd()
+        } else {
+            syncVolumeAndShowOsd()
+        }
+    }
+
     fun syncVolumeAndShowOsd() {
         viewModelScope.launch {
-            delay(60L)
+            delay(40L)
             runCatching {
                 val ctx = getApplication<Application>()
                 val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runCatching
                 val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                 val curVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                val volPct = ((curVol * 100) / maxVol).coerceIn(0, 100)
+                val muted = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M &&
+                    audio.isStreamMute(AudioManager.STREAM_MUSIC)
+                val volPct = if (muted) 0 else ((curVol * 100) / maxVol).coerceIn(0, 100)
                 _telemetry.update { it.copy(volumePercent = volPct) }
                 showVolumeOsd()
             }
@@ -376,8 +398,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun toggleMuteVolume() {
-        val cur = _telemetry.value.volumePercent
-        setVolumePercent(if (cur > 0) 0 else 60)
+        adjustHardwareVolume(android.view.KeyEvent.KEYCODE_VOLUME_MUTE)
     }
 
     private fun showVolumeOsd() {
@@ -1368,6 +1389,66 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             userName = userName.trim().ifBlank { it.userName },
             computerName = computerName.trim().ifBlank { it.computerName }
         )
+    }
+
+    // --- Custom App Shortcuts (F2–F12) & Accessibility ---
+
+    fun setCustomShortcut(binding: CustomShortcutBinding) {
+        updateSettings { cur ->
+            val filtered = cur.customShortcuts.filterNot { it.keyCode == binding.keyCode }
+            cur.copy(customShortcuts = (filtered + binding).sortedBy { it.keyCode })
+        }
+        showToast("${shortcutKeyLabel(binding.keyCode)} mapped to ${binding.label}")
+    }
+
+    fun clearCustomShortcut(keyCode: Int) {
+        updateSettings { cur ->
+            cur.copy(customShortcuts = cur.customShortcuts.filterNot { it.keyCode == keyCode })
+        }
+        showToast("Cleared ${shortcutKeyLabel(keyCode)} shortcut")
+    }
+
+    fun handleCustomShortcutKey(keyCode: Int): Boolean {
+        val binding = settings.value.customShortcuts.firstOrNull { it.keyCode == keyCode } ?: return false
+        launchShortcutBinding(binding.targetType, binding.targetId)
+        return true
+    }
+
+    fun handleShortcutLaunchExtras(typeName: String, targetId: String) {
+        val type = runCatching { ShortcutTargetType.valueOf(typeName) }.getOrNull() ?: return
+        launchShortcutBinding(type, targetId)
+    }
+
+    private fun launchShortcutBinding(type: ShortcutTargetType, targetId: String) {
+        when (type) {
+            ShortcutTargetType.SYSTEM -> {
+                val kind = AppKind.entries.firstOrNull { it.name == targetId }
+                if (kind != null && kind != AppKind.WEB_APP) {
+                    openApp(kind)
+                }
+            }
+            ShortcutTargetType.WEB_APP -> {
+                viewModelScope.launch {
+                    val app = installedWebApps.value.firstOrNull { it.id == targetId }
+                        ?: repository.installedWebApps.first().firstOrNull { it.id == targetId }
+                    if (app != null) {
+                        openWebApp(app)
+                    } else {
+                        showToast("Mapped Web App is no longer installed")
+                    }
+                }
+            }
+            ShortcutTargetType.ANDROID_APP -> {
+                androidAppsProvider.launchApp(targetId)
+            }
+        }
+    }
+
+    fun openAccessibilitySettings() {
+        val opened = BansifyAccessibilityService.openAccessibilitySettings(getApplication())
+        if (!opened) {
+            showToast("Open Android Settings → Accessibility to enable Bansify Service")
+        }
     }
 
     private fun updateSettings(transform: (DesktopSettings) -> DesktopSettings) {

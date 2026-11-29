@@ -14,6 +14,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
@@ -39,6 +42,8 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,35 +65,238 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bansify.computer.data.repository.WebMetadataFetcher
+import com.bansify.computer.ui.desktop.WindowsTooltipAnchor
+import com.bansify.computer.ui.desktop.desktopHover
 
 const val DESKTOP_CHROME_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+/**
+ * Shared controller connecting a floating Web App's unified titlebar controls
+ * (Back/Forward/Reload + Options menu) to its underlying WebView without a second toolbar row.
+ */
+@Stable
+class WebAppTitleBarController(
+    val initialUrl: String,
+    initialDesktopMode: Boolean,
+    val onOpenInBrowser: (String) -> Unit
+) {
+    internal var webView: WebView? = null
+    var currentUrl by mutableStateOf(initialUrl)
+    var canGoBack by mutableStateOf(false)
+    var canGoForward by mutableStateOf(false)
+    var isLoading by mutableStateOf(true)
+    var progress by mutableIntStateOf(0)
+    var desktopMode by mutableStateOf(initialDesktopMode)
+    var zoomPercent by mutableIntStateOf(100)
+
+    fun goBack() {
+        webView?.goBack()
+    }
+
+    fun goForward() {
+        webView?.goForward()
+    }
+
+    fun reload() {
+        webView?.reload()
+    }
+
+    fun goHome() {
+        if (WebMetadataFetcher.isSafeWebUrl(initialUrl)) {
+            webView?.loadUrl(initialUrl)
+        }
+    }
+
+    fun zoomOut() {
+        zoomPercent = (zoomPercent - 10).coerceAtLeast(60)
+        webView?.settings?.textZoom = zoomPercent
+    }
+
+    fun zoomIn() {
+        zoomPercent = (zoomPercent + 10).coerceAtMost(180)
+        webView?.settings?.textZoom = zoomPercent
+    }
+
+    fun toggleDesktopMode() {
+        desktopMode = !desktopMode
+        webView?.let { wv ->
+            wv.settings.userAgentString = if (desktopMode) DESKTOP_CHROME_UA else null
+            wv.settings.useWideViewPort = desktopMode
+            wv.settings.loadWithOverviewMode = desktopMode
+            wv.reload()
+        }
+    }
+
+    fun openCurrentInBrowser() {
+        onOpenInBrowser(currentUrl)
+    }
+}
+
+/**
+ * Compact Web App navigation + Options menu integrated directly into DesktopWindowFrame's single 44dp titlebar.
+ */
+@Composable
+fun WebAppTitleBarActions(
+    controller: WebAppTitleBarController,
+    accentColor: Color
+) {
+    var showOptionsMenu by remember { mutableStateOf(false) }
+
+    TitleBarCompactAction(
+        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+        contentDescription = "Back",
+        enabled = controller.canGoBack,
+        onClick = { controller.goBack() }
+    )
+    TitleBarCompactAction(
+        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+        contentDescription = "Forward",
+        enabled = controller.canGoForward,
+        onClick = { controller.goForward() }
+    )
+    TitleBarCompactAction(
+        icon = Icons.Rounded.Refresh,
+        contentDescription = "Reload",
+        enabled = true,
+        onClick = { controller.reload() }
+    )
+
+    Box {
+        WindowsTooltipAnchor(tooltip = "App Options", yOffsetDp = 44.dp) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .desktopHover(CircleShape, Color.White.copy(alpha = 0.12f))
+                    .clickable { showOptionsMenu = true }
+                    .testTag("webapp_options_menu"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Web App Options",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = showOptionsMenu,
+            onDismissRequest = { showOptionsMenu = false }
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Text(
+                    text = WebMetadataFetcher.extractHost(controller.currentUrl),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("App Home") },
+                leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = { showOptionsMenu = false; controller.goHome() }
+            )
+            // Inline Zoom Control Row inside Options Menu
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Zoom", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = { controller.zoomOut() }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        text = "${controller.zoomPercent}%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(onClick = { controller.zoomIn() }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            DropdownMenuItem(
+                text = { Text(if (controller.desktopMode) "Desktop Site (Active)" else "Mobile Site (Active)") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (controller.desktopMode) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid,
+                        contentDescription = null,
+                        tint = if (controller.desktopMode) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = { showOptionsMenu = false; controller.toggleDesktopMode() },
+                modifier = Modifier.testTag("webapp_toggle_ua")
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Open in Bansify Browser") },
+                leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = { showOptionsMenu = false; controller.openCurrentInBrowser() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TitleBarCompactAction(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    WindowsTooltipAnchor(tooltip = contentDescription, yOffsetDp = 44.dp) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .then(
+                    if (enabled) Modifier
+                        .desktopHover(CircleShape, Color.White.copy(alpha = 0.12f))
+                        .clickable(onClick = onClick)
+                    else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 fun WebAppWindowContent(
     appName: String,
-    initialUrl: String,
+    controller: WebAppTitleBarController,
     accentHex: Long,
-    initialDesktopUa: Boolean,
-    onOpenInBrowser: (String) -> Unit,
     onTitleChanged: (String) -> Unit,
     onWindowFocusRequest: () -> Unit = {}
 ) {
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var currentUrl by remember { mutableStateOf(initialUrl) }
-    var progress by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
-    var canGoBack by remember { mutableStateOf(false) }
-    var canGoForward by remember { mutableStateOf(false) }
-    var desktopMode by remember { mutableStateOf(initialDesktopUa) }
-    var zoomPercent by remember { mutableIntStateOf(100) }
     var renderCrashed by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var customFullscreenView by remember { mutableStateOf<View?>(null) }
@@ -100,8 +309,8 @@ fun WebAppWindowContent(
     DisposableEffect(Unit) {
         onDispose {
             runCatching { customViewCallback?.onCustomViewHidden() }
-            val wv = webViewRef
-            webViewRef = null
+            val wv = controller.webView
+            controller.webView = null
             if (wv != null) {
                 runCatching {
                     (wv.parent as? ViewGroup)?.removeView(wv)
@@ -114,129 +323,13 @@ fun WebAppWindowContent(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Subtle Branded Windows App Command Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(18.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accentColor)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(
-                    onClick = { webViewRef?.goBack() },
-                    enabled = canGoBack,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(16.dp))
-                }
-                IconButton(
-                    onClick = { webViewRef?.goForward() },
-                    enabled = canGoForward,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(16.dp))
-                }
-                IconButton(
-                    onClick = { webViewRef?.reload() },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reload", modifier = Modifier.size(16.dp))
-                }
-                IconButton(
-                    onClick = {
-                        if (WebMetadataFetcher.isSafeWebUrl(initialUrl)) {
-                            webViewRef?.loadUrl(initialUrl)
-                        }
-                    },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Rounded.Home, contentDescription = "App Home", modifier = Modifier.size(16.dp))
-                }
-
-                Text(
-                    text = WebMetadataFetcher.extractHost(currentUrl),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp)
-                )
-
-                // Zoom Controls
-                IconButton(
-                    onClick = {
-                        zoomPercent = (zoomPercent - 10).coerceAtLeast(60)
-                        webViewRef?.settings?.textZoom = zoomPercent
-                    },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(15.dp))
-                }
-                Text(
-                    text = "$zoomPercent%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                IconButton(
-                    onClick = {
-                        zoomPercent = (zoomPercent + 10).coerceAtMost(180)
-                        webViewRef?.settings?.textZoom = zoomPercent
-                    },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(15.dp))
-                }
-
-                // Desktop / Mobile UA Toggle
-                IconButton(
-                    onClick = {
-                        desktopMode = !desktopMode
-                        webViewRef?.let { wv ->
-                            wv.settings.userAgentString = if (desktopMode) DESKTOP_CHROME_UA else null
-                            wv.settings.useWideViewPort = desktopMode
-                            wv.settings.loadWithOverviewMode = desktopMode
-                            wv.reload()
-                        }
-                    },
-                    modifier = Modifier.size(30.dp).testTag("webapp_toggle_ua")
-                ) {
-                    Icon(
-                        imageVector = if (desktopMode) Icons.Rounded.Computer else Icons.Rounded.PhoneAndroid,
-                        contentDescription = if (desktopMode) "Desktop Mode Active" else "Mobile Mode Active",
-                        tint = if (desktopMode) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                // Pop out to Bansify Browser
-                IconButton(
-                    onClick = { onOpenInBrowser(currentUrl) },
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open in Bansify Browser", modifier = Modifier.size(16.dp))
-                }
-            }
-
-            if (isLoading && progress in 1..99) {
+            // Slim 2dp loading indicator flush under the unified window titlebar (zero extra toolbar bar!)
+            if (controller.isLoading && controller.progress in 1..99) {
                 LinearProgressIndicator(
-                    progress = { progress / 100f },
+                    progress = { controller.progress / 100f },
                     color = accentColor,
                     modifier = Modifier.fillMaxWidth().height(2.dp)
                 )
-            } else {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
             // Dedicated Secure WebView Surface with Render-Process Crash Recovery
@@ -270,7 +363,7 @@ fun WebAppWindowContent(
                         )
                         Button(onClick = {
                             renderCrashed = false
-                            isLoading = true
+                            controller.isLoading = true
                             reloadNonce++
                         }) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -288,7 +381,7 @@ fun WebAppWindowContent(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
-                                configureSecureDesktopWebView(this, desktopMode)
+                                configureSecureDesktopWebView(this, controller.desktopMode)
 
                                 // Raise unfocused window immediately when clicking inside WebView
                                 setOnTouchListener { _, event ->
@@ -308,10 +401,10 @@ fun WebAppWindowContent(
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
-                                        isLoading = false
-                                        url?.let { currentUrl = it }
-                                        canGoBack = view?.canGoBack() == true
-                                        canGoForward = view?.canGoForward() == true
+                                        controller.isLoading = false
+                                        url?.let { controller.currentUrl = it }
+                                        controller.canGoBack = view?.canGoBack() == true
+                                        controller.canGoForward = view?.canGoForward() == true
                                     }
 
                                     override fun onRenderProcessGone(
@@ -321,10 +414,10 @@ fun WebAppWindowContent(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                             detail?.didCrash()
                                         }
-                                        val crashedView = view ?: webViewRef
-                                        webViewRef = null
+                                        val crashedView = view ?: controller.webView
+                                        controller.webView = null
                                         renderCrashed = true
-                                        isLoading = false
+                                        controller.isLoading = false
                                         if (crashedView != null) {
                                             runCatching {
                                                 (crashedView.parent as? ViewGroup)?.removeView(crashedView)
@@ -338,8 +431,8 @@ fun WebAppWindowContent(
 
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                        progress = newProgress
-                                        isLoading = newProgress < 100
+                                        controller.progress = newProgress
+                                        controller.isLoading = newProgress < 100
                                     }
 
                                     override fun onReceivedTitle(view: WebView?, title: String?) {
@@ -360,11 +453,13 @@ fun WebAppWindowContent(
                                     }
                                 }
 
-                                val loadTarget = currentUrl.takeIf { WebMetadataFetcher.isSafeWebUrl(it) } ?: initialUrl
+                                val loadTarget = controller.currentUrl
+                                    .takeIf { WebMetadataFetcher.isSafeWebUrl(it) }
+                                    ?: controller.initialUrl
                                 if (WebMetadataFetcher.isSafeWebUrl(loadTarget)) {
                                     loadUrl(loadTarget)
                                 }
-                                webViewRef = this
+                                controller.webView = this
                             }
                         },
                         modifier = Modifier

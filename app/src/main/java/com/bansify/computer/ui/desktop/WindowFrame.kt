@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -83,6 +84,7 @@ fun DesktopWindowFrame(
     onDragSnapPreview: (WindowSnapState?) -> Unit,
     onDragSnapCommit: () -> Unit,
     onResizeEdges: (dLeftDp: Float, dTopDp: Float, dRightDp: Float, dBottomDp: Float) -> Unit,
+    titleBarActions: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val density = LocalDensity.current
@@ -172,30 +174,41 @@ fun DesktopWindowFrame(
         RoundedCornerShape(12.dp)
     }
 
-    val accentGlow = if (window.kind == AppKind.WEB_APP) Color(window.webAppAccentHex) else MaterialTheme.colorScheme.primary
+    // Layered neutral charcoal window chrome (crisp depth separation between active and background windows)
     val borderBrush = if (isActive) {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.28f),
-                accentGlow.copy(alpha = 0.72f)
+                Color.White.copy(alpha = 0.24f),
+                Color.White.copy(alpha = 0.14f)
             )
         )
     } else {
         Brush.verticalGradient(
             listOf(
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
             )
         )
     }
 
-    val titlebarBg = if (isActive) {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (acrylicEnabled) 0.92f else 1f)
+    val titlebarBrush = if (isActive) {
+        Brush.verticalGradient(
+            listOf(
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (acrylicEnabled) 0.96f else 1f),
+                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (acrylicEnabled) 0.92f else 1f)
+            )
+        )
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = if (acrylicEnabled) 0.84f else 0.96f)
+        Brush.verticalGradient(
+            listOf(
+                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (acrylicEnabled) 0.94f else 0.98f),
+                MaterialTheme.colorScheme.surface.copy(alpha = if (acrylicEnabled) 0.92f else 0.98f)
+            )
+        )
     }
 
-    val titleContentAlpha = if (isActive) 1f else 0.54f
+    val titleContentAlpha = if (isActive) 1f else 0.64f
+    val titlebarHeight = 44.dp
     var showSnapMenu by remember { mutableStateOf(false) }
 
     // Keep live drag/focus references so pointerInput(window.id) NEVER cancels mid-drag when unsnapping!
@@ -226,14 +239,14 @@ fun DesktopWindowFrame(
                 alpha = enterAlpha
             }
             .shadow(
-                elevation = if (isActive) 26.dp else 8.dp,
+                elevation = if (isActive) 28.dp else 10.dp,
                 shape = windowShape,
                 clip = false
             )
             .clip(windowShape)
             .background(MaterialTheme.colorScheme.surface)
             .border(
-                width = if (effectiveSnap == WindowSnapState.MAXIMIZED) 0.dp else if (isActive) 1.3.dp else 1.dp,
+                width = if (effectiveSnap == WindowSnapState.MAXIMIZED) 0.dp else if (isActive) 1.2.dp else 1.dp,
                 brush = borderBrush,
                 shape = windowShape
             )
@@ -251,12 +264,12 @@ fun DesktopWindowFrame(
             .testTag("window_${window.kind.name.lowercase()}")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Authentic Windows 11 Title Bar with Aero Snap drag detection, Focus Hierarchy & Tooltips
+            // Authentic Windows 11 Layered Charcoal Title Bar (44dp) with optional unified app actions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
-                    .background(titlebarBg)
+                    .height(titlebarHeight)
+                    .background(titlebarBrush)
                     .onMouseRightClick { showSnapMenu = true }
                     .pointerInput(window.id) {
                         detectDragGestures(
@@ -306,22 +319,32 @@ fun DesktopWindowFrame(
                             onTap = { currentOnFocus() }
                         )
                     }
-                    .padding(start = 10.dp),
+                    .padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (window.kind == AppKind.WEB_APP) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(window.webAppAccentHex))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 Box(modifier = Modifier.graphicsLayer { alpha = titleContentAlpha }) {
                     SystemAppIconBadge(
                         kind = window.kind,
-                        size = 22.dp,
+                        size = 24.dp,
                         webAppIconUrl = window.webAppIconUrl,
                         webAppAccentHex = window.webAppAccentHex
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(9.dp))
                 Text(
                     text = window.title,
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
                     ),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = titleContentAlpha),
                     maxLines = 1,
@@ -329,10 +352,28 @@ fun DesktopWindowFrame(
                     modifier = Modifier.weight(1f)
                 )
 
+                // Optional Unified Titlebar Controls (e.g., Web App Back/Forward/Reload + Options menu)
+                if (titleBarActions != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        titleBarActions()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                    )
+                }
+
                 // Visual Windows 11 Big-Screen Snap Layout Picker
                 if (!compactViewport) {
                     Box {
-                        WindowsTooltipAnchor(tooltip = "Snap Layouts", yOffsetDp = 42.dp) {
+                        WindowsTooltipAnchor(tooltip = "Snap Layouts", yOffsetDp = 46.dp) {
                             WindowControlButton(
                                 onClick = { showSnapMenu = true },
                                 contentDescription = "Snap Layouts",
@@ -341,8 +382,8 @@ fun DesktopWindowFrame(
                                 Icon(
                                     imageVector = Icons.Rounded.VerticalSplit,
                                     contentDescription = "Snap Layouts",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = titleContentAlpha),
-                                    modifier = Modifier.size(15.dp)
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = titleContentAlpha * 0.85f),
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -440,7 +481,7 @@ fun DesktopWindowFrame(
                 }
 
                 // Minimize
-                WindowsTooltipAnchor(tooltip = "Minimize (Win+Down)", yOffsetDp = 42.dp) {
+                WindowsTooltipAnchor(tooltip = "Minimize (Win+Down)", yOffsetDp = 46.dp) {
                     WindowControlButton(
                         onClick = onMinimize,
                         contentDescription = "Minimize",
@@ -450,7 +491,7 @@ fun DesktopWindowFrame(
                             imageVector = Icons.Rounded.Minimize,
                             contentDescription = "Minimize",
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = titleContentAlpha),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -459,7 +500,7 @@ fun DesktopWindowFrame(
                 if (!compactViewport) {
                     WindowsTooltipAnchor(
                         tooltip = if (effectiveSnap == WindowSnapState.MAXIMIZED) "Restore Down" else "Maximize (Win+Up)",
-                        yOffsetDp = 42.dp
+                        yOffsetDp = 46.dp
                     ) {
                         WindowControlButton(
                             onClick = onToggleMaximize,
@@ -471,14 +512,14 @@ fun DesktopWindowFrame(
                                     Icons.Rounded.FilterNone else Icons.Rounded.CropSquare,
                                 contentDescription = "Maximize or Restore",
                                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = titleContentAlpha),
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
                 }
 
-                // Close
-                WindowsTooltipAnchor(tooltip = "Close (Alt+F4)", yOffsetDp = 42.dp) {
+                // Close (wider 48dp target, clean transparent rest state, crisp #E81123 red hover fill)
+                WindowsTooltipAnchor(tooltip = "Close (Alt+F4)", yOffsetDp = 46.dp) {
                     WindowControlButton(
                         onClick = onClose,
                         contentDescription = "Close Window",
@@ -489,13 +530,13 @@ fun DesktopWindowFrame(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Close",
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = titleContentAlpha),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
 
             // Window Body
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -503,10 +544,11 @@ fun DesktopWindowFrame(
             }
         }
 
-        // Window Resize Edges & Corners (positioned cleanly clear of titlebar Close/Min/Max buttons!)
+        // Window Resize Edges & Corners (positioned cleanly clear of 44dp titlebar & caption/action controls!)
         if (effectiveSnap == WindowSnapState.NORMAL && !compactViewport) {
             val edgeThickness = 8.dp
             val cornerSize = 18.dp
+            val topEdgeEndClearance = if (titleBarActions != null) 340.dp else 204.dp
 
             // Left Edge
             Box(
@@ -522,12 +564,12 @@ fun DesktopWindowFrame(
                         }
                     }
             )
-            // Right Edge (starts below 40dp titlebar so Close button is 100% unobstructed)
+            // Right Edge (starts below 44dp titlebar so Close button is 100% unobstructed)
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(top = 40.dp, bottom = cornerSize)
+                    .padding(top = titlebarHeight, bottom = cornerSize)
                     .width(edgeThickness)
                     .pointerInput(window.id) {
                         detectDragGestures(onDragStart = { currentOnFocus() }) { change, drag ->
@@ -536,12 +578,12 @@ fun DesktopWindowFrame(
                         }
                     }
             )
-            // Top Edge (ends before the 172dp window control strip so Snap/Min/Max/Close are unobstructed)
+            // Top Edge (ends cleanly before titlebar actions + 4x48dp window controls)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
-                    .padding(start = cornerSize, end = 172.dp)
+                    .padding(start = cornerSize, end = topEdgeEndClearance)
                     .height(6.dp)
                     .pointerInput(window.id) {
                         detectDragGestures(onDragStart = { currentOnFocus() }) { change, drag ->
@@ -674,11 +716,11 @@ private fun WindowControlButton(
 ) {
     Box(
         modifier = Modifier
-            .size(width = 42.dp, height = 40.dp)
-            .background(if (isClose) WinCloseRed.copy(alpha = 0.14f) else Color.Transparent)
+            .size(width = 48.dp, height = 44.dp)
+            .background(Color.Transparent)
             .desktopHover(
                 RoundedCornerShape(0.dp),
-                if (isClose) WinCloseRed.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.10f)
+                if (isClose) WinCloseRed else Color.White.copy(alpha = 0.12f)
             )
             .clickable(onClick = onClick)
             .testTag(testTag),
