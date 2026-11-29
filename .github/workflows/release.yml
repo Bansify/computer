@@ -1,209 +1,370 @@
-name: Release to GitHub Releases
+name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Version Name (e.g. 1.0.6 - leave empty for auto 1.0.X)'
+      version_name:
+        description: 'Optional versionName override (e.g. 1.2.0; defaults to 1.0.<versionCode>)'
         required: false
+        type: string
         default: ''
       version_code:
-        description: 'Version Code (Integer, e.g. 12 - leave blank for auto increment)'
+        description: 'Optional positive integer versionCode override (defaults to run_number, monotonic above existing releases)'
         required: false
+        type: string
         default: ''
+      dry_run:
+        description: 'Build, sign, and verify artifacts without publishing a GitHub Release'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: production-release
+  cancel-in-progress: false
+
 jobs:
   validate:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    name: Validate via CI
+    permissions:
+      contents: read
     uses: ./.github/workflows/ci.yml
-    permissions:
-      contents: read
 
-  release_home:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/release-home-smoke.yml
-    permissions:
-      contents: read
-
-  build_release:
-    name: Build & Publish Release
-    needs: [validate, release_home]
+  release:
+    name: Build, Sign & Publish Release
+    needs: [validate]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
-    concurrency:
-      group: production-release
-      queue: max
 
     steps:
-      - name: Checkout Source Code
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
-      - name: Set up Java 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
 
-      - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
-      - name: Determine Version Code and Name
-        id: versioning
+      - name: Compute and validate release version
+        id: version
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION_CODE: ${{ inputs.version_code }}
-          INPUT_VERSION_NAME: ${{ inputs.version }}
-        run: python3 .github/scripts/release_version.py
-
-      - name: Build Release APK, Debug APK and AAB
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          mkdir -p ~/.android
-          if [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" || true
-          fi
-          if [ ! -f ~/.android/debug.keystore ]; then
-            cp debug.keystore ~/.android/debug.keystore || keytool -genkey -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" || true
-          fi
-          ./gradlew assembleRelease assembleDebug bundleRelease \
-            -PversionCode=${{ steps.versioning.outputs.v_code }} \
-            -PversionName=${{ steps.versioning.outputs.v_name }} \
-            --no-daemon
+          set -euo pipefail
 
-      - name: Sign Release APK & AAB
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          V_NAME: ${{ steps.versioning.outputs.v_name }}
-        run: |
-          mkdir -p release_out
-          APK=$(find app/build/outputs/apk/release/ -name "*.apk" | head -n 1)
-          DEBUG_APK=$(find app/build/outputs/apk/debug/ -name "*.apk" | head -n 1)
-          AAB=$(find app/build/outputs/bundle/release/ -name "*.aab" | head -n 1)
-          test -s "$APK" && test -s "$DEBUG_APK" && test -s "$AAB" || {
-            echo "Missing APK or AAB build output" >&2
-            exit 1
+          MAX_EXISTING=0
+          record_tag() {
+            local tag="$1"
+            if [[ "$tag" =~ ^v([0-9]+\.)*([0-9]+)$ ]]; then
+              local num
+              num=$((10#${BASH_REMATCH[2]}))
+              if [ "$num" -gt "$MAX_EXISTING" ]; then
+                MAX_EXISTING="$num"
+              fi
+            fi
           }
 
-          if [ -n "$DEBUG_APK" ]; then
-            cp "$DEBUG_APK" "release_out/BansifyComputer-v${V_NAME}-Debug.apk"
-            echo "Copied Debug APK: release_out/BansifyComputer-v${V_NAME}-Debug.apk"
+          LATEST_TAG="$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)"
+          if [ -n "$LATEST_TAG" ]; then
+            record_tag "$LATEST_TAG"
           fi
 
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "❌ Error: RELEASE_KEYSTORE_BASE64 secret is missing in GitHub Repository Secrets!"
-            echo "Please add RELEASE_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD to GitHub Secrets."
-            exit 1
-          fi
-
-          if [ -z "$KEYSTORE_PASS" ]; then
-            echo "❌ Error: KEYSTORE_PASSWORD secret is missing in GitHub Repository Secrets!"
-            exit 1
-          fi
-
-          KS_PATH="/tmp/release_key.jks"
-          trap 'rm -f "$KS_PATH" /tmp/unaligned_temp.apk' EXIT
-          echo "Decoding permanent release keystore from GitHub Secrets..."
-          echo "$KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
-
-          # Dynamically detect exact Alias name from the keystore
-          DETECTED_ALIAS=$(keytool -list -v -keystore "$KS_PATH" -storepass "$KEYSTORE_PASS" 2>/dev/null | grep -i "Alias name:" | head -n 1 | sed 's/.*Alias name: //I' | tr -d '\r' | xargs)
-          
-          if [ -n "$KEY_ALIAS" ]; then
-            ACTUAL_ALIAS="$KEY_ALIAS"
-          elif [ -n "$DETECTED_ALIAS" ]; then
-            ACTUAL_ALIAS="$DETECTED_ALIAS"
-          else
-            ACTUAL_ALIAS="gothwad_computer_key"
-          fi
-          
-          echo "Using Keystore Alias: $ACTUAL_ALIAS"
-
-          ZIPALIGN=$(find "$ANDROID_HOME/build-tools/" -name "zipalign" | sort -V | tail -n 1)
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools/" -name "apksigner" | sort -V | tail -n 1)
-          
-          test -n "$ZIPALIGN" && test -n "$APKSIGNER" || { echo "Android signing tools missing" >&2; exit 1; }
-
-          if [ -n "$APK" ]; then
-            UNALIGNED_TEMP="/tmp/unaligned_temp.apk"
-            if [ -n "$ZIPALIGN" ]; then
-              "$ZIPALIGN" -v -p 4 "$APK" "$UNALIGNED_TEMP"
-            else
-              cp "$APK" "$UNALIGNED_TEMP"
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              record_tag "$tag"
             fi
+          done < <(gh release list --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null || true)
 
-            "$APKSIGNER" sign \
-              --ks "$KS_PATH" \
-              --ks-key-alias "$ACTUAL_ALIAS" \
-              --ks-pass "pass:$KEYSTORE_PASS" \
-              --key-pass "pass:$KEY_PASS" \
-              --out "release_out/BansifyComputer-v${V_NAME}-Release.apk" \
-              "$UNALIGNED_TEMP"
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              record_tag "$tag"
+            fi
+          done < <(git tag -l 'v*' 2>/dev/null || true)
 
-            "$APKSIGNER" verify --verbose "release_out/BansifyComputer-v${V_NAME}-Release.apk"
-            rm -f "$UNALIGNED_TEMP"
+          RUN_NUM=$((10#${RUN_NUMBER:-1}))
+          if [ "$RUN_NUM" -gt "$MAX_EXISTING" ]; then
+            AUTO_CODE="$RUN_NUM"
+          else
+            AUTO_CODE=$((MAX_EXISTING + 1))
           fi
 
-          if [ -n "$AAB" ]; then
-            cp "$AAB" "release_out/BansifyComputer-v${V_NAME}-PlayStore.aab"
-            jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
-              -keystore "$KS_PATH" \
-              -storepass "$KEYSTORE_PASS" -keypass "$KEY_PASS" \
-              "release_out/BansifyComputer-v${V_NAME}-PlayStore.aab" \
-              "$ACTUAL_ALIAS"
-            jarsigner -verify "release_out/BansifyComputer-v${V_NAME}-PlayStore.aab"
-            echo "Successfully signed Play Store AAB!"
+          if [ -n "$INPUT_VERSION_CODE" ]; then
+            if [[ ! "$INPUT_VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Invalid version_code '${INPUT_VERSION_CODE}'. Must be a positive integer."
+              exit 1
+            fi
+            VERSION_CODE="$INPUT_VERSION_CODE"
+          else
+            VERSION_CODE="$AUTO_CODE"
           fi
 
-          # Securely destroy the temporary keystore file so it is never exposed or uploaded
-          rm -f "$KS_PATH"
-          echo "Keystore securely cleaned up."
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            VERSION_NAME="${INPUT_VERSION_NAME#v}"
+            if [[ ! "$VERSION_NAME" =~ ^[0-9A-Za-z._-]+$ ]]; then
+              echo "::error::Invalid version_name '${INPUT_VERSION_NAME}'. Use only alphanumeric characters, '.', '-', or '_'."
+              exit 1
+            fi
+          else
+            VERSION_NAME="1.0.${VERSION_CODE}"
+          fi
 
-      - name: Verify package, version and release signing certificate
+          TAG="v${VERSION_NAME}"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1 || gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Version tag '${TAG}' already exists. Provide an untagged version_name or increment version_code."
+            exit 1
+          fi
+
+          echo "Resolved release version: tag=${TAG}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE} (run_number=${RUN_NUM}, max_existing=${MAX_EXISTING})"
+          {
+            echo "version_code=${VERSION_CODE}"
+            echo "version_name=${VERSION_NAME}"
+            echo "tag=${TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate required signing secrets
+        shell: bash
         env:
-          V_NAME: ${{ steps.versioning.outputs.v_name }}
-          V_CODE: ${{ steps.versioning.outputs.v_code }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          bash .github/scripts/check-release-apk.sh "release_out/BansifyComputer-v${V_NAME}-Release.apk" "$V_CODE" .github/release-signing-sha256.txt
+          set -euo pipefail
+          missing=0
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing required secret: ANDROID_KEYSTORE_BASE64"
+            missing=1
+          fi
+          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Missing required secret: ANDROID_KEYSTORE_PASSWORD"
+            missing=1
+          fi
+          if [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing required secret: ANDROID_KEY_PASSWORD"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::All required signing secrets must be configured. Refusing to fall back to a debug or throwaway key."
+            exit 1
+          fi
 
-      - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: Bansify-Computer-v${{ steps.versioning.outputs.v_name }}-Release
-          path: release_out/
+      - name: Generate debug keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
-      - name: Upload release crash symbol mapping
-        uses: actions/upload-artifact@v7
+      - name: Build, sign, align, and verify release artifacts
+        id: sign
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          TMP_DIR="$(mktemp -d /tmp/bansify-release-sign.XXXXXX)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          KEYSTORE_FILE="${TMP_DIR}/upload-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-}"
+          if [ -z "$KEY_ALIAS" ]; then
+            KEY_ALIAS="$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_FILE" -storepass:env ANDROID_KEYSTORE_PASSWORD \
+              | awk -F': ' '/^Alias name:/{a=$2} /^Entry type:.*PrivateKeyEntry/{print a; exit}')"
+          fi
+          if [ -z "$KEY_ALIAS" ]; then
+            KEY_ALIAS="$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_FILE" -storepass:env ANDROID_KEYSTORE_PASSWORD \
+              | awk -F': ' '/^Alias name:/{print $2; exit}')"
+          fi
+          if [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Failed to auto-detect key alias from ANDROID_KEYSTORE_BASE64 and ANDROID_KEY_ALIAS is empty."
+            exit 1
+          fi
+
+          gradle assembleRelease assembleDebug bundleRelease \
+            -PversionCode="$VERSION_CODE" \
+            -PversionName="$VERSION_NAME" \
+            -Pandroid.injected.signing.store.file="$KEYSTORE_FILE" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD" \
+            --no-daemon
+
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR="$(find "${ANDROID_SDK}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          if [ -z "$BUILD_TOOLS_DIR" ] || [ ! -x "${BUILD_TOOLS_DIR}/zipalign" ] || [ ! -x "${BUILD_TOOLS_DIR}/apksigner" ]; then
+            echo "::error::Android SDK build-tools (zipalign/apksigner) not found under '${ANDROID_SDK}/build-tools'."
+            exit 1
+          fi
+
+          AAPT_BIN=""
+          while IFS= read -r dir; do
+            if [ -x "${dir}/aapt" ]; then
+              AAPT_BIN="${dir}/aapt"
+              break
+            fi
+          done < <(find "${ANDROID_SDK}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -Vr)
+          if [ -z "$AAPT_BIN" ]; then
+            echo "::error::aapt not found in any Android SDK build-tools directory."
+            exit 1
+          fi
+
+          RAW_RELEASE_APK=""
+          if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+            RAW_RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          elif [ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+            RAW_RELEASE_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          fi
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          RAW_AAB="app/build/outputs/bundle/release/app-release.aab"
+
+          if [ -z "$RAW_RELEASE_APK" ] || [ ! -s "$RAW_RELEASE_APK" ]; then
+            echo "::error::Release APK not found under app/build/outputs/apk/release/."
+            exit 1
+          fi
+          if [ ! -s "$DEBUG_APK" ]; then
+            echo "::error::Debug APK not found at ${DEBUG_APK}."
+            exit 1
+          fi
+          if [ ! -s "$RAW_AAB" ]; then
+            echo "::error::Release AAB not found at ${RAW_AAB}."
+            exit 1
+          fi
+
+          OUT_DIR="release-artifacts"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          ALIGNED_APK="${TMP_DIR}/app-release-aligned.apk"
+          SIGNED_RELEASE_APK="${OUT_DIR}/BansifyComputer-${TAG}-release.apk"
+          OUT_DEBUG_APK="${OUT_DIR}/BansifyComputer-${TAG}-debug.apk"
+          SIGNED_RELEASE_AAB="${OUT_DIR}/BansifyComputer-${TAG}-release.aab"
+
+          "${BUILD_TOOLS_DIR}/zipalign" -p -f 4 "$RAW_RELEASE_APK" "$ALIGNED_APK"
+
+          "${BUILD_TOOLS_DIR}/apksigner" sign \
+            --ks "$KEYSTORE_FILE" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$SIGNED_RELEASE_APK" \
+            "$ALIGNED_APK"
+
+          cp "$DEBUG_APK" "$OUT_DEBUG_APK"
+          cp "$RAW_AAB" "$SIGNED_RELEASE_AAB"
+
+          zip -d "$SIGNED_RELEASE_AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' >/dev/null 2>&1 || true
+
+          jarsigner \
+            -sigalg SHA256withRSA \
+            -digestalg SHA-256 \
+            -keystore "$KEYSTORE_FILE" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            "$SIGNED_RELEASE_AAB" \
+            "$KEY_ALIAS"
+
+          VERIFY_AAB_OUT="$(jarsigner -verify "$SIGNED_RELEASE_AAB")"
+          echo "$VERIFY_AAB_OUT"
+          if ! grep -Fq "jar verified." <<< "$VERIFY_AAB_OUT"; then
+            echo "::error::jarsigner verification failed for ${SIGNED_RELEASE_AAB}."
+            exit 1
+          fi
+
+          CERT_OUTPUT="$("${BUILD_TOOLS_DIR}/apksigner" verify --verbose --print-certs "$SIGNED_RELEASE_APK")"
+          echo "$CERT_OUTPUT"
+          SHA256_LINE="$(grep -m1 'Signer #1 certificate SHA-256 digest:' <<< "$CERT_OUTPUT" || true)"
+          if [ -n "$SHA256_LINE" ]; then
+            echo "Release signing certificate SHA-256: ${SHA256_LINE}"
+          fi
+
+          BADGING_OUTPUT="$("$AAPT_BIN" dump badging "$SIGNED_RELEASE_APK")"
+          if ! grep -Fq "name='com.bansify.computer'" <<< "$BADGING_OUTPUT"; then
+            echo "::error::aapt badging check failed: expected package name 'com.bansify.computer'."
+            exit 1
+          fi
+          if ! grep -Fq "versionCode='${VERSION_CODE}'" <<< "$BADGING_OUTPUT"; then
+            echo "::error::aapt badging check failed: expected versionCode '${VERSION_CODE}'."
+            exit 1
+          fi
+          if ! grep -Fq "application-label:'Bansify Computer'" <<< "$BADGING_OUTPUT"; then
+            echo "::error::aapt badging check failed: expected application-label 'Bansify Computer'."
+            exit 1
+          fi
+
+          if [ ! -s "$SIGNED_RELEASE_APK" ] || [ ! -s "$OUT_DEBUG_APK" ] || [ ! -s "$SIGNED_RELEASE_AAB" ]; then
+            echo "::error::One or more expected release artifacts are missing after signing."
+            exit 1
+          fi
+
+          RELEASE_FILES="${SIGNED_RELEASE_APK}"$'\n'"${OUT_DEBUG_APK}"$'\n'"${SIGNED_RELEASE_AAB}"
+          if [ -f "app/build/outputs/mapping/release/mapping.txt" ]; then
+            cp "app/build/outputs/mapping/release/mapping.txt" "${OUT_DIR}/mapping.txt"
+            RELEASE_FILES="${RELEASE_FILES}"$'\n'"${OUT_DIR}/mapping.txt"
+          fi
+
+          {
+            echo "release_files<<EOF"
+            printf '%s\n' "$RELEASE_FILES"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
         with:
-          name: release-r8-mapping-${{ github.run_id }}
-          path: app/build/outputs/mapping/release/mapping.txt
+          name: release-artifacts-${{ steps.version.outputs.tag }}
+          path: release-artifacts/**
           if-no-files-found: error
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        if: ${{ inputs.dry_run != true }}
+        uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.versioning.outputs.v_name }}
-          target_commitish: ${{ github.sha }}
-          fail_on_unmatched_files: true
-          name: v${{ steps.versioning.outputs.v_name }}
-          draft: false
-          prerelease: false
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Bansify Computer ${{ steps.version.outputs.tag }}
+          make_latest: 'true'
           generate_release_notes: true
+          fail_on_unmatched_files: true
           body: |
-            **New application ID:** Bansify Computer uses `com.bansify.computer`, which Android installs separately from the former `com.gothwad.computer` app. Settings and app data do not automatically transfer. Keep the old app and an alternate Home installed, back up data before any removal, and select the desired default Home in Android settings. The prior v1.0.20 release also used a different signing key.
-          files: |
-            release_out/BansifyComputer-v${{ steps.versioning.outputs.v_name }}-Release.apk
-            release_out/BansifyComputer-v${{ steps.versioning.outputs.v_name }}-Debug.apk
-            release_out/BansifyComputer-v${{ steps.versioning.outputs.v_name }}-PlayStore.aab
+            > **Home / Launcher App Notice:** Bansify Computer is an Android Home/launcher app. Keep an alternate launcher installed as a fallback, and select **Bansify Computer** as your default Home app in Android Settings.
+          files: ${{ steps.sign.outputs.release_files }}

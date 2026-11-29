@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Deep Windows 11 midnight background -->
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="320"
+                android:endY="180"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#FF0B1120" android:offset="0" />
+                <item android:color="#FF1E293B" android:offset="0.55" />
+                <item android:color="#FF0F294A" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle glowing bloom arc -->
+    <path
+        android:fillColor="#2238BDF8"
+        android:pathData="M160,180m-140,0a140,95 0,1 1,280 0a140,95 0,1 1,-280 0" />
+    <!-- 4-Pane Bansify Computer Emblem -->
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M124,54h31a4,4 0,0 1,4 4v31a4,4 0,0 1,-4 4h-31a4,4 0,0 1,-4 -4v-31a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#FF67E8F9"
+        android:pathData="M165,54h31a4,4 0,0 1,4 4v31a4,4 0,0 1,-4 4h-31a4,4 0,0 1,-4 -4v-31a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#FF2563EB"
+        android:pathData="M124,95h31a4,4 0,0 1,4 4v31a4,4 0,0 1,-4 4h-31a4,4 0,0 1,-4 -4v-31a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#FF0284C7"
+        android:pathData="M165,95h31a4,4 0,0 1,4 4v31a4,4 0,0 1,-4 4h-31a4,4 0,0 1,-4 -4v-31a4,4 0,0 1,4 -4z" />
+</vector>

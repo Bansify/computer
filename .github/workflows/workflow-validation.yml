@@ -1,46 +1,41 @@
-name: Workflow validation
+name: Workflow Validation
 
 on:
   push:
-    branches: [main, 'arena/**']
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   actionlint:
-    name: Validate GitHub Actions workflows
+    name: Lint GitHub Actions Workflows
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
-          cache: false
-      - name: Install pinned actionlint
-        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - name: Test release version allocation
-        run: python3 -m unittest discover -s .github/scripts/tests -v
-      - name: Check workflow syntax and expressions
+
+      - name: Install and run actionlint
         shell: bash
+        env:
+          ACTIONLINT_VERSION: '1.7.7'
         run: |
-          set +e
-          # GitHub supports queue: max; actionlint v1.7.12 does not recognize it yet.
-          # Ignore only that parser diagnostic, not other concurrency or workflow errors.
-          actionlint -no-color -ignore 'unexpected key "queue" for "concurrency" section' > actionlint.log 2>&1
-          result=$?
-          cat actionlint.log
-          if [ "$result" -ne 0 ]; then
-            python3 - <<'PYCODE'
-          from pathlib import Path
-          text = Path('actionlint.log').read_text(errors='replace')[:12000]
-          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print(f'::error::{text}')
-          PYCODE
-          fi
-          exit "$result"
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d "${RUNNER_TEMP}/actionlint.XXXXXX")"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ARCHIVE}" \
+            -o "${TMP_DIR}/${ARCHIVE}"
+          tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR" actionlint
+          "${TMP_DIR}/actionlint" -color

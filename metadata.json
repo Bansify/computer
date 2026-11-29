@@ -1,6 +1,6 @@
 {
   "name": "Bansify Computer",
-  "description": "A high-performance desktop PC emulator and desktop environment for Android with window management, file explorer, web apps, and start menu.",
+  "description": "Windows-style desktop launcher for Android and Smart TV with multi-window virtual desktops, Bansify Store web apps, Chrome-style Bansify Browser, and File Explorer.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

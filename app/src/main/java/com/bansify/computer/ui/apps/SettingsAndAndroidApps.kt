@@ -1,0 +1,910 @@
+package com.bansify.computer.ui.apps
+
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.NightlightRound
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RocketLaunch
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.bansify.computer.R
+import com.bansify.computer.data.local.InstalledWebAppEntity
+import com.bansify.computer.data.local.PinnedAndroidAppEntity
+import com.bansify.computer.model.AppKind
+import com.bansify.computer.model.DesktopIconSize
+import com.bansify.computer.model.DesktopSettings
+import com.bansify.computer.model.InstalledAndroidApp
+import com.bansify.computer.model.SystemTelemetry
+import com.bansify.computer.model.WallpaperOption
+import com.bansify.computer.model.WorkspacePreset
+import com.bansify.computer.ui.desktop.AndroidDrawableIcon
+import com.bansify.computer.ui.desktop.BansifyLogoIcon
+import com.bansify.computer.ui.desktop.SystemAppIconBadge
+import com.bansify.computer.ui.desktop.WebAppIconBadge
+import com.bansify.computer.ui.desktop.desktopHover
+import com.bansify.computer.ui.theme.AccentPreset
+import kotlin.math.roundToInt
+
+private enum class SettingsSection(val label: String, val icon: ImageVector) {
+    PERSONALIZATION("Personalization", Icons.Rounded.Palette),
+    TV_DISPLAY("Display & TV", Icons.Rounded.Tv),
+    STARTUP("Startup & Modes", Icons.Rounded.RocketLaunch),
+    SYSTEM("System & Launcher", Icons.Rounded.Computer),
+    APPS("Installed Web Apps", Icons.Rounded.Apps),
+    SHORTCUTS("TV & Keyboard", Icons.Rounded.Keyboard),
+    ABOUT("About Bansify", Icons.Rounded.Info)
+}
+
+@Composable
+fun SettingsApp(
+    settings: DesktopSettings,
+    telemetry: SystemTelemetry,
+    installedWebApps: List<InstalledWebAppEntity>,
+    onToggleTheme: () -> Unit,
+    onSelectWallpaper: (WallpaperOption) -> Unit,
+    onSelectAccent: (String) -> Unit,
+    onToggleCenterTaskbar: () -> Unit,
+    onToggleAutoHideTaskbar: () -> Unit,
+    onToggleSingleClick: () -> Unit,
+    onToggleShowDesktopIcons: () -> Unit,
+    onToggleShowDesktopWidgets: () -> Unit,
+    onSelectIconSize: (DesktopIconSize) -> Unit,
+    onToggleNightLight: () -> Unit,
+    onSetOverscanPadding: (Int) -> Unit,
+    onSetUiScalePercent: (Int) -> Unit,
+    onSetScreensaverMinutes: (Int) -> Unit,
+    onPreviewScreensaver: () -> Unit,
+    onToggleAdBlocker: () -> Unit,
+    onToggleSoundEffects: () -> Unit,
+    onToggleAcrylicDepth: () -> Unit,
+    onSetLockPin: (String) -> Unit,
+    onClearLockPin: () -> Unit,
+    onToggleStartupApp: (String) -> Unit,
+    onApplyPreset: (WorkspacePreset) -> Unit,
+    onSaveProfile: (String, String) -> Unit,
+    onUninstallWebApp: (String, String) -> Unit,
+    onOpenHomeLauncherSettings: () -> Unit,
+    onOpenAndroidSettings: () -> Unit
+) {
+    var section by remember { mutableStateOf(SettingsSection.PERSONALIZATION) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        val compactSidebar = maxWidth < 600.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Settings Sidebar (collapses to compact 56.dp icon rail in narrow/snapped panes)
+            Column(
+                modifier = Modifier
+                    .width(if (compactSidebar) 56.dp else 208.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f))
+                    .verticalScroll(rememberScrollState())
+                    .padding(if (compactSidebar) 6.dp else 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = if (compactSidebar) Alignment.CenterHorizontally else Alignment.Start
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (compactSidebar) Arrangement.Center else Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (compactSidebar) 0.dp else 8.dp, vertical = 8.dp)
+                ) {
+                    BansifyLogoIcon(size = 22.dp)
+                    if (!compactSidebar) {
+                        Column {
+                            Text(settings.userName, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(settings.computerName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                SettingsSection.entries.forEach { item ->
+                    val active = section == item
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .desktopHover(RoundedCornerShape(8.dp))
+                            .clickable { section = item }
+                            .padding(horizontal = if (compactSidebar) 0.dp else 10.dp, vertical = 9.dp)
+                            .testTag("settings_nav_${item.name.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (compactSidebar) Arrangement.Center else Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        if (!compactSidebar) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        // Settings Detail Pane
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = section.label,
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+
+            when (section) {
+                SettingsSection.PERSONALIZATION -> {
+                    Text("Desktop Wallpaper", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        WallpaperOption.entries.forEach { wp ->
+                            val selected = settings.wallpaperId == wp.id
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { onSelectWallpaper(wp) }
+                                    .testTag("settings_wallpaper_${wp.id}")
+                            ) {
+                                Image(
+                                    painter = painterResource(id = wallpaperDrawableFor(wp)),
+                                    contentDescription = wp.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxWidth().height(84.dp)
+                                )
+                                Text(
+                                    text = wp.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(8.dp),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Text("Windows Accent Color", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AccentPreset.entries.forEach { preset ->
+                            val selected = settings.accentId == preset.id
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(preset.color)
+                                    .border(
+                                        width = if (selected) 3.dp else 1.dp,
+                                        color = if (selected) Color.White else Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { onSelectAccent(preset.id) }
+                                    .testTag("settings_accent_${preset.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = preset.label, tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsToggleRow("Dark Mode (Fluent Mica)", "Use deep translucent Windows 11 dark theme", settings.darkTheme, onToggleTheme)
+                    SettingsToggleRow("Frosted Acrylic Glass Depth", "Layered translucent glass tint, specular rims & blurred sign-in screen", settings.acrylicDepthEnabled, onToggleAcrylicDepth)
+                    SettingsToggleRow("Windows System Sound Effects", "Play subtle chimes on startup, window snap, notifications & errors", settings.soundEffectsEnabled, onToggleSoundEffects)
+                    SettingsToggleRow("Center Taskbar Icons", "Align Start & pinned apps to center (like Windows 11)", settings.centerTaskbar, onToggleCenterTaskbar)
+                    SettingsToggleRow("Single-Click Desktop Open", "Open desktop shortcuts with one click (ideal for Smart TV mouse)", settings.singleClickDesktop, onToggleSingleClick)
+                    SettingsToggleRow("Night Light Filter", "Warm screen tint for evening Smart TV viewing", settings.nightLight, onToggleNightLight)
+
+                    Text("Desktop Icon Size", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DesktopIconSize.entries.forEach { sizeOpt ->
+                            val active = settings.iconSizeId == sizeOpt.id
+                            if (active) {
+                                Button(onClick = { onSelectIconSize(sizeOpt) }) { Text(sizeOpt.label) }
+                            } else {
+                                OutlinedButton(onClick = { onSelectIconSize(sizeOpt) }) { Text(sizeOpt.label) }
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection.TV_DISPLAY -> {
+                    // TV Overscan Calibration Card
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text("Smart TV Overscan Safe-Area", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                    Text(
+                                        "Shrink edges if your TV crops the taskbar or window corners",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "${settings.overscanPaddingDp} dp",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Slider(
+                                value = settings.overscanPaddingDp.toFloat(),
+                                onValueChange = { onSetOverscanPadding(it.roundToInt()) },
+                                valueRange = 0f..48f,
+                                steps = 23,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_overscan_slider")
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(0, 8, 16, 24, 36).forEach { presetDp ->
+                                    OutlinedButton(onClick = { onSetOverscanPadding(presetDp) }) {
+                                        Text("${presetDp}dp")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Global UI Scaling Card
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text("Global Display Scaling (Couch Readability)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                    Text(
+                                        "Scale text, windows & taskbar from 80% (4K dense) to 150% (living room TV)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "${settings.uiScalePercent}%",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Slider(
+                                value = settings.uiScalePercent.toFloat(),
+                                onValueChange = { onSetUiScalePercent((it / 5f).roundToInt() * 5) },
+                                valueRange = 80f..150f,
+                                steps = 13,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_scale_slider")
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(85, 100, 115, 125, 140).forEach { pct ->
+                                    if (settings.uiScalePercent == pct) {
+                                        Button(onClick = { onSetUiScalePercent(pct) }) { Text("$pct%") }
+                                    } else {
+                                        OutlinedButton(onClick = { onSetUiScalePercent(pct) }) { Text("$pct%") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsToggleRow(
+                        "Auto-Hide Taskbar (Cinema Edge Reveal)",
+                        "Hide bottom taskbar automatically; move mouse to bottom edge to reveal",
+                        settings.autoHideTaskbar,
+                        onToggleAutoHideTaskbar
+                    )
+                    SettingsToggleRow(
+                        "Show Desktop Icons",
+                        "Display draggable shortcuts on the desktop wallpaper",
+                        settings.showDesktopIcons,
+                        onToggleShowDesktopIcons
+                    )
+                    SettingsToggleRow(
+                        "Show Floating Desktop Widgets",
+                        "Display Couch TV Clock, Telemetry panel & Sticky Notes on wallpaper",
+                        settings.showDesktopWidgets,
+                        onToggleShowDesktopWidgets
+                    )
+                    SettingsToggleRow(
+                        "Bansify Browser Ad & Popup Blocker",
+                        "Block known ad/tracker domains and popups inside Bansify Browser",
+                        settings.adBlockerEnabled,
+                        onToggleAdBlocker
+                    )
+
+                    // OLED Screensaver Card
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text("OLED-Safe Ambient TV Screensaver", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                                    Text(
+                                        "Drifting pure-black clock prevents Smart TV burn-in when idle",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = onPreviewScreensaver) {
+                                    Icon(Icons.Rounded.NightlightRound, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Preview Now")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(0 to "Off", 2 to "2 min", 5 to "5 min", 10 to "10 min").forEach { (mins, label) ->
+                                    if (settings.screensaverMinutes == mins) {
+                                        Button(onClick = { onSetScreensaverMinutes(mins) }) { Text(label) }
+                                    } else {
+                                        OutlinedButton(onClick = { onSetScreensaverMinutes(mins) }) { Text(label) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection.STARTUP -> {
+                    Text("1-Click Workspace Presets", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(
+                        "Instantly arrange multiple windows into ready-made TV layouts with one click.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WorkspacePreset.entries.forEach { preset ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(preset.label, style = MaterialTheme.typography.titleSmall)
+                                        Text(preset.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Button(
+                                        onClick = { onApplyPreset(preset) },
+                                        modifier = Modifier.testTag("settings_preset_${preset.name.lowercase()}")
+                                    ) {
+                                        Text("Launch")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    Text("Startup Apps (Auto-Launch on Boot)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(
+                        "Choose which apps open automatically whenever Bansify Computer starts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    val systemStartupCandidates = listOf(
+                        AppKind.BANSIFY_BROWSER to "Bansify Browser",
+                        AppKind.BANSIFY_STORE to "Bansify Store",
+                        AppKind.FILE_EXPLORER to "File Explorer",
+                        AppKind.MEDIA_VIEWER to "Media Viewer",
+                        AppKind.NOTEPAD to "Notepad",
+                        AppKind.TERMINAL to "Bansify PowerShell",
+                        AppKind.TASK_MANAGER to "Task Manager"
+                    )
+                    systemStartupCandidates.forEach { (kind, label) ->
+                        val enabled = kind.name in settings.startupAppIds
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleStartupApp(kind.name) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SystemAppIconBadge(kind = kind, size = 30.dp)
+                                Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                Switch(checked = enabled, onCheckedChange = { onToggleStartupApp(kind.name) })
+                            }
+                        }
+                    }
+
+                    if (installedWebApps.isNotEmpty()) {
+                        Text("Installed Web Apps", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        installedWebApps.forEach { webApp ->
+                            val enabled = webApp.id in settings.startupAppIds
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggleStartupApp(webApp.id) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WebAppIconBadge(webApp.iconUrl, Color(webApp.accentHex), size = 30.dp)
+                                    Text(webApp.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                    Switch(checked = enabled, onCheckedChange = { onToggleStartupApp(webApp.id) })
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection.SYSTEM -> {
+                    var userDraft by remember(settings.userName) { mutableStateOf(settings.userName) }
+                    var pcDraft by remember(settings.computerName) { mutableStateOf(settings.computerName) }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Default Android / Smart TV Launcher", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            Text(
+                                "Set Bansify Computer as your default Home Launcher so pressing the Home key always returns to your Windows desktop.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(onClick = onOpenHomeLauncherSettings) {
+                                    Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Set as Default Launcher")
+                                }
+                                OutlinedButton(onClick = onOpenAndroidSettings) {
+                                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Android System Settings")
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Computer Identity", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            OutlinedTextField(
+                                value = userDraft,
+                                onValueChange = { userDraft = it },
+                                label = { Text("User Account Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = pcDraft,
+                                onValueChange = { pcDraft = it },
+                                label = { Text("Computer Hostname") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(onClick = { onSaveProfile(userDraft, pcDraft) }) { Text("Save Profile") }
+                        }
+                    }
+
+                    // Windows 11 Sign-In PIN Card
+                    var pinDraft by remember { mutableStateOf("") }
+                    val hasPin = settings.lockPinHash.isNotBlank()
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = if (hasPin) "Windows Hello PIN (Active)" else "Windows Hello PIN (Optional)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                            Text(
+                                text = "Protect your Lock & Sign-In screen with a 4 to 6 digit numeric PIN (stored as a secure one-way hash).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = pinDraft,
+                                onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() }) pinDraft = it },
+                                label = { Text(if (hasPin) "New 4–6 digit PIN" else "Set 4–6 digit PIN") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_pin_input")
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        onSetLockPin(pinDraft)
+                                        pinDraft = ""
+                                    },
+                                    enabled = pinDraft.length in 4..6
+                                ) { Text(if (hasPin) "Update PIN" else "Enable PIN") }
+                                if (hasPin) {
+                                    OutlinedButton(onClick = onClearLockPin) { Text("Remove PIN") }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection.APPS -> {
+                    if (installedWebApps.isEmpty()) {
+                        Text(
+                            "No Web Apps installed yet. Open Bansify Store or Bansify Browser to install apps.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        installedWebApps.forEach { app ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    WebAppIconBadge(app.iconUrl, Color(app.accentHex), size = 36.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(app.name, style = MaterialTheme.typography.titleSmall)
+                                        Text(app.url, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(onClick = { onUninstallWebApp(app.id, app.name) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Uninstall", tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection.SHORTCUTS -> {
+                    val shortcuts = listOf(
+                        "Meta / Windows Key or F1" to "Toggle Start Menu",
+                        "Win + R  or  Ctrl + R" to "Open Classic Windows Run Command Dialog",
+                        "Win + V  or  Ctrl + Shift + V" to "Open Clipboard History Panel",
+                        "Alt + Tab (then Enter)" to "Visual Window Switcher Overlay",
+                        "Win + Left / Right Arrow" to "Snap Active Window Left or Right Half",
+                        "Win + Up / Down Arrow" to "Maximize or Minimize Active Window",
+                        "Win + D  or  Ctrl + Alt + D" to "Show Desktop (Minimize / Restore All)",
+                        "Win + L  or  Ctrl + Alt + L" to "Lock Computer Screen",
+                        "Ctrl + Shift + D" to "Open Virtual Desktops (Task View)",
+                        "Alt + F4  or  Ctrl + W" to "Close Focused Window",
+                        "Right-Click (Mouse)" to "Context Menus on Desktop, Icons, Titlebars & Taskbar",
+                        "Drag Desktop Icons" to "Freely place shortcuts anywhere (saved automatically)",
+                        "Escape" to "Dismiss open menus, Run dialog, Alt+Tab, or Screensaver"
+                    )
+                    shortcuts.forEach { (keys, desc) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(keys, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection.ABOUT -> {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                BansifyLogoIcon(size = 42.dp)
+                                Column {
+                                    Text("Bansify Computer", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                                    Text("Windows-Style Desktop Launcher for Android & Smart TV", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                            AboutLine("Package Name", "com.bansify.computer")
+                            AboutLine("Device Model", "${Build.MANUFACTURER} ${Build.MODEL}")
+                            AboutLine("Android Kernel", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                            AboutLine("Installed RAM", "${telemetry.ramTotalMb} MB (${telemetry.cpuCores} CPU Cores)")
+                            AboutLine("Display Calibration", "Scale ${settings.uiScalePercent}% • Overscan ${settings.overscanPaddingDp}dp")
+                            AboutLine("Storage Drive", "Local Disk (C:) • BansifyDrive Sandbox")
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+fun AndroidAppsWindow(
+    androidApps: List<InstalledAndroidApp>,
+    pinnedAndroidApps: List<PinnedAndroidAppEntity>,
+    onLaunchApp: (String) -> Unit,
+    onTogglePinToDesktop: (InstalledAndroidApp) -> Unit,
+    onRefresh: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val pinnedSet = remember(pinnedAndroidApps) { pinnedAndroidApps.map { it.packageName }.toSet() }
+    val filtered = remember(query, androidApps) {
+        if (query.isBlank()) androidApps
+        else androidApps.filter {
+            it.label.contains(query, ignoreCase = true) ||
+                it.packageName.contains(query, ignoreCase = true)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Filter installed Android & Smart TV apps...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Installed Apps")
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (filtered.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No matching installed Android apps found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 124.dp),
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(filtered, key = { it.packageName }) { app ->
+                    val isPinned = app.packageName in pinnedSet
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .desktopHover(RoundedCornerShape(12.dp))
+                            .clickable { onLaunchApp(app.packageName) }
+                            .padding(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box {
+                                AndroidDrawableIcon(app.icon, app.label, size = 46.dp)
+                                if (app.isTvApp) {
+                                    Icon(
+                                        Icons.Rounded.Tv,
+                                        contentDescription = "Smart TV App",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surface)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = app.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        IconButton(
+                            onClick = { onTogglePinToDesktop(app) },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(26.dp)
+                                .testTag("pin_android_${app.packageName}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (isPinned) "Unpin from Desktop" else "Pin to Desktop",
+                                tint = if (isPinned) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(title: String, subtitle: String, checked: Boolean, onToggle: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = checked, onCheckedChange = { onToggle() })
+        }
+    }
+}
+
+@Composable
+private fun AboutLine(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium))
+    }
+}
+
+fun wallpaperDrawableFor(option: WallpaperOption): Int = when (option) {
+    WallpaperOption.BLOOM_DARK -> R.drawable.img_wallpaper_bloom_dark_1795783491618
+    WallpaperOption.BLOOM_LIGHT -> R.drawable.img_wallpaper_bloom_light_1795783490809
+    WallpaperOption.HORIZON -> R.drawable.img_wallpaper_horizon_1795783493992
+}

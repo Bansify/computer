@@ -1,32 +1,18 @@
-# Build
 *.iml
-.gradle/
-.kotlin/
-build/
-app/build/
+.gradle
+.kotlin
 /local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
 /captures
 .externalNativeBuild
 .cxx
-
-# IDE
-.idea/
-*.hprof
-.claude/
-
-# OS
-.DS_Store
-
-# Keystores / secrets
-*.jks
-*.keystore
-!debug.keystore
-
-# Misc
-/tmp/
-
-# Session transcripts / exports
-pi-session-*.html
-*.session.html
+local.properties
 .env
-.dsx/
+debug.keystore
