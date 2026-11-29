@@ -31,11 +31,13 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         desktopViewModel.setForegroundActive(true)
         BansifyAccessibilityService.setLauncherInForeground(true)
+        com.bansify.computer.service.FallbackOverlayHost.onLauncherForegroundChanged(applicationContext, inForeground = true)
     }
 
     override fun onStop() {
         desktopViewModel.setForegroundActive(false)
         BansifyAccessibilityService.setLauncherInForeground(false)
+        com.bansify.computer.service.FallbackOverlayHost.onLauncherForegroundChanged(applicationContext, inForeground = false)
         super.onStop()
     }
 

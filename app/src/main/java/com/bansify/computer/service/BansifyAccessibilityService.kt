@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
  * 2. Reliable hardware keyboard Volume Up/Down/Mute adjustment.
  * 3. Launches user-assigned custom F2–F12 app shortcuts globally from inside any app.
  * 4. Tracks foreground external apps for the bottom-right Home <-> Last App switcher and
- *    manages the lightweight 2-second auto-hide global overlay taskbar inside other apps.
+ *    hosts the rock-solid 2-second auto-hide global overlay taskbar inside other apps.
  */
 class BansifyAccessibilityService : AccessibilityService() {
 
@@ -46,12 +46,18 @@ class BansifyAccessibilityService : AccessibilityService() {
         isServiceRunning = true
         activeInstance = this
 
+        // Yield any standalone fallback overlay so only this service owns the overlay windows
+        FallbackOverlayHost.release()
+
+        // IMPORTANT: Pass `this` (the AccessibilityService context), NOT applicationContext,
+        // so TYPE_ACCESSIBILITY_OVERLAY binds cleanly to this service's WindowManager token!
         val mgr = GlobalOverlayTaskbarManager(
-            context = applicationContext,
+            windowContext = this,
+            useAccessibilityWindowType = true,
             onGoHome = { goHomeImmediately() }
         )
         overlayManager = mgr
-        mgr.setExternalAppActive(!launcherInForeground)
+        mgr.setExternalAppActive(!mainActivityForeground)
 
         val store = SettingsDataStore(applicationContext)
         serviceScope.launch {
@@ -67,7 +73,15 @@ class BansifyAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         if (pkg.isBlank()) return
 
-        // Ignore SystemUI panels, transient dialogs, and on-screen keyboards
+        // CRITICAL FIX: Never treat our own overlay windows (which emit TYPE_WINDOW_STATE_CHANGED
+        // with packageName == "com.bansify.computer" the moment wm.addView attaches them!) as
+        // returning to Bansify Desktop! MainActivity.onStart()/onStop() is the sole source of
+        // truth for launcher foreground state.
+        if (pkg == applicationContext.packageName) {
+            return
+        }
+
+        // Ignore SystemUI panels, volume popups, transient Android dialogs, and keyboards
         if (pkg == "com.android.systemui" ||
             pkg == "android" ||
             pkg.contains("inputmethod", ignoreCase = true) ||
@@ -76,13 +90,10 @@ class BansifyAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (pkg == applicationContext.packageName) {
-            launcherInForeground = true
-            overlayManager?.setExternalAppActive(false)
-        } else {
-            launcherInForeground = false
-            LastAppTracker.recordForegroundPackage(applicationContext, pkg)
+        LastAppTracker.recordForegroundPackage(applicationContext, pkg)
+        if (!mainActivityForeground) {
             overlayManager?.setExternalAppActive(true)
+            overlayManager?.ensureAttachedIfExternal()
         }
     }
 
@@ -184,8 +195,10 @@ class BansifyAccessibilityService : AccessibilityService() {
         var isServiceRunning: Boolean = false
             private set
 
+        // Default false so if the service binds while user is in Android Settings or another app,
+        // the overlay taskbar attaches right away instead of assuming MainActivity is on screen.
         @Volatile
-        private var launcherInForeground: Boolean = true
+        private var mainActivityForeground: Boolean = false
 
         @Volatile
         private var activeInstance: BansifyAccessibilityService? = null
@@ -194,12 +207,13 @@ class BansifyAccessibilityService : AccessibilityService() {
         val volumeKeyEvents: SharedFlow<Long> = _volumeKeyEvents.asSharedFlow()
 
         fun setLauncherInForeground(inForeground: Boolean) {
-            launcherInForeground = inForeground
+            mainActivityForeground = inForeground
             activeInstance?.overlayManager?.setExternalAppActive(!inForeground)
         }
 
         fun updateOverlayBrightness(percent: Int) {
             activeInstance?.overlayManager?.updateBrightness(percent)
+            FallbackOverlayHost.updateBrightness(percent)
         }
 
         /**
