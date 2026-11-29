@@ -164,6 +164,7 @@ fun SettingsApp(
     onSetCustomShortcut: (CustomShortcutBinding) -> Unit,
     onClearCustomShortcut: (Int) -> Unit,
     onToggleOverlayTaskbarInApps: () -> Unit,
+    onToggleOverlayAutoHideTaskbar: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenAllFilesSettings: () -> Unit,
@@ -816,18 +817,27 @@ fun SettingsApp(
                             PermissionControlRow(
                                 icon = Icons.Rounded.Layers,
                                 title = "Display Over Other Apps",
-                                subtitle = "Shows the subtle bottom handle pill & 2-second auto-hide taskbar over fullscreen Android apps.",
+                                subtitle = "Required to display your exact Bansify taskbar & floating built-in apps on top of fullscreen Android apps.",
                                 granted = overlayGranted,
                                 buttonTag = "settings_permission_overlay",
                                 onManageClick = onOpenOverlaySettings
                             )
 
                             SettingsToggleRow(
-                                title = "Auto-Hide Taskbar Inside Other Android Apps (2s)",
-                                subtitle = "Hover the bottom edge line inside any Android app to reveal taskbar; auto-hides after 2 seconds.",
+                                title = "Show Taskbar & Floating Apps Over Other Apps",
+                                subtitle = "Master switch: enables your Bansify taskbar and lets you open any built-in app floating directly on top of YouTube, Brave, or any Android app.",
                                 checked = settings.overlayTaskbarInAppsEnabled,
                                 onToggle = onToggleOverlayTaskbarInApps
                             )
+
+                            if (settings.overlayTaskbarInAppsEnabled) {
+                                SettingsToggleRow(
+                                    title = "Auto-Hide Overlay Taskbar After 2 Seconds",
+                                    subtitle = "Shows only the subtle bottom line pill inside other apps; hover bottom edge to reveal taskbar and auto-hide 2s after mouse leaves.",
+                                    checked = settings.overlayAutoHideTaskbar,
+                                    onToggle = onToggleOverlayAutoHideTaskbar
+                                )
+                            }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 

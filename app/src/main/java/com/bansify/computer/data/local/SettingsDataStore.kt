@@ -48,6 +48,7 @@ class SettingsDataStore(private val context: Context) {
         val NIGHT_LIGHT = booleanPreferencesKey("night_light")
         val BRIGHTNESS_PERCENT = intPreferencesKey("brightness_percent")
         val OVERLAY_TASKBAR_IN_APPS = booleanPreferencesKey("overlay_taskbar_in_apps")
+        val OVERLAY_AUTO_HIDE_TASKBAR = booleanPreferencesKey("overlay_auto_hide_taskbar")
         val OVERSCAN_DP = intPreferencesKey("overscan_dp")
         val UI_SCALE_PERCENT = intPreferencesKey("ui_scale_percent")
         val SCREENSAVER_MINUTES = intPreferencesKey("screensaver_minutes")
@@ -109,6 +110,7 @@ class SettingsDataStore(private val context: Context) {
             nightLight = prefs[Keys.NIGHT_LIGHT] ?: false,
             brightnessPercent = (prefs[Keys.BRIGHTNESS_PERCENT] ?: 100).coerceIn(15, 100),
             overlayTaskbarInAppsEnabled = prefs[Keys.OVERLAY_TASKBAR_IN_APPS] ?: true,
+            overlayAutoHideTaskbar = prefs[Keys.OVERLAY_AUTO_HIDE_TASKBAR] ?: true,
             overscanPaddingDp = prefs[Keys.OVERSCAN_DP] ?: 0,
             uiScalePercent = prefs[Keys.UI_SCALE_PERCENT] ?: 100,
             screensaverMinutes = prefs[Keys.SCREENSAVER_MINUTES] ?: 5,
@@ -152,6 +154,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.NIGHT_LIGHT] = updated.nightLight
             prefs[Keys.BRIGHTNESS_PERCENT] = updated.brightnessPercent.coerceIn(15, 100)
             prefs[Keys.OVERLAY_TASKBAR_IN_APPS] = updated.overlayTaskbarInAppsEnabled
+            prefs[Keys.OVERLAY_AUTO_HIDE_TASKBAR] = updated.overlayAutoHideTaskbar
             prefs[Keys.OVERSCAN_DP] = updated.overscanPaddingDp.coerceIn(0, 48)
             prefs[Keys.UI_SCALE_PERCENT] = updated.uiScalePercent.coerceIn(80, 150)
             prefs[Keys.SCREENSAVER_MINUTES] = updated.screensaverMinutes.coerceIn(0, 30)

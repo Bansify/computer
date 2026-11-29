@@ -383,16 +383,43 @@ fun OledAmbientScreensaver(
     val animX by animateFloatAsState(targetValue = driftXFraction, animationSpec = tween(2200), label = "oled_x")
     val animY by animateFloatAsState(targetValue = driftYFraction, animationSpec = tween(2200), label = "oled_y")
 
+    val mountedAtMs = remember { android.os.SystemClock.elapsedRealtime() }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable(onClick = onWake)
             .pointerInput(Unit) {
+                var initialPointerPos: androidx.compose.ui.geometry.Offset? = null
                 awaitPointerEventScope {
                     while (true) {
                         val ev = awaitPointerEvent()
-                        if (ev.changes.isNotEmpty()) onWake()
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - mountedAtMs
+                        if (elapsed < 750L) {
+                            // Record resting cursor position during grace period so initial Enter/hover
+                            // or button-up from clicking Sleep never wakes the screensaver.
+                            ev.changes.firstOrNull()?.let { initialPointerPos = it.position }
+                            continue
+                        }
+                        when (ev.type) {
+                            androidx.compose.ui.input.pointer.PointerEventType.Press -> {
+                                onWake()
+                            }
+                            androidx.compose.ui.input.pointer.PointerEventType.Move -> {
+                                val pos = ev.changes.firstOrNull()?.position ?: continue
+                                val anchor = initialPointerPos
+                                if (anchor == null) {
+                                    initialPointerPos = pos
+                                } else {
+                                    val dx = pos.x - anchor.x
+                                    val dy = pos.y - anchor.y
+                                    if ((dx * dx + dy * dy) > (24f * 24f)) {
+                                        onWake()
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
                     }
                 }
             }

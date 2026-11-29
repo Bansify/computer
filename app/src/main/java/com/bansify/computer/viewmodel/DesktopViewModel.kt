@@ -184,9 +184,15 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private var nextZIndex = 10
     private var nextDesktopId = 3
     private var lastActivityTimestamp = System.currentTimeMillis()
+    @Volatile
+    private var screensaverActivatedAtMs: Long = 0L
     private var hasLaunchedStartup = false
     private var volumeOsdJob: kotlinx.coroutines.Job? = null
     private val isForegroundFlow = MutableStateFlow(true)
+    private val isOverlayUiActiveFlow = MutableStateFlow(false)
+    @Volatile
+    var isExternalOverlayMode: Boolean = false
+        private set
 
     init {
         viewModelScope.launch { fileSystemManager.ensureDefaultFilesAsync() }
@@ -218,9 +224,18 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     fun setForegroundActive(active: Boolean) {
         isForegroundFlow.value = active
         if (active) {
+            isExternalOverlayMode = false
             lastActivityTimestamp = System.currentTimeMillis()
         }
     }
+
+    fun setOverlayUiActive(externalMode: Boolean, overlayExpandedOrWindowsVisible: Boolean) {
+        isExternalOverlayMode = externalMode
+        isOverlayUiActiveFlow.value = externalMode && overlayExpandedOrWindowsVisible
+    }
+
+    fun canWakeScreensaverNow(): Boolean =
+        (android.os.SystemClock.elapsedRealtime() - screensaverActivatedAtMs) >= 800L
 
     fun onHomeButtonPressed() {
         registerUserActivity()
@@ -326,10 +341,12 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun registerUserActivity() {
+    fun registerUserActivity(forceWake: Boolean = false) {
         lastActivityTimestamp = System.currentTimeMillis()
         if (_uiState.value.isScreensaverActive) {
-            _uiState.update { it.copy(isScreensaverActive = false) }
+            if (forceWake || canWakeScreensaverNow()) {
+                _uiState.update { it.copy(isScreensaverActive = false) }
+            }
         }
     }
 
@@ -346,6 +363,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                 if (minutes > 0 && !_uiState.value.isScreensaverActive && !_uiState.value.isLockScreenVisible) {
                     val idleMs = System.currentTimeMillis() - lastActivityTimestamp
                     if (idleMs >= minutes * 60_000L) {
+                        screensaverActivatedAtMs = android.os.SystemClock.elapsedRealtime()
                         _uiState.update { it.copy(isScreensaverActive = true) }
                     }
                 }
@@ -380,8 +398,9 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private fun startTelemetryPolling() {
         viewModelScope.launch {
             while (isActive) {
-                if (!isForegroundFlow.value) {
-                    isForegroundFlow.first { it }
+                if (!isForegroundFlow.value && !isOverlayUiActiveFlow.value) {
+                    kotlinx.coroutines.flow.combine(isForegroundFlow, isOverlayUiActiveFlow) { fg, ov -> fg || ov }
+                        .first { it }
                     continue
                 }
                 val snap = withContext(Dispatchers.IO) {
@@ -606,7 +625,8 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             snapState = snapState,
             zIndex = ++nextZIndex,
             initialPath = if (kind == AppKind.RECYCLE_BIN) "Recycle Bin" else initialPath,
-            initialFilePath = initialFilePath
+            initialFilePath = initialFilePath,
+            showOverExternalApps = isExternalOverlayMode
         )
 
         _uiState.update {
@@ -658,7 +678,8 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             webAppUrl = app.url,
             webAppIconUrl = app.iconUrl,
             webAppAccentHex = app.accentHex,
-            desktopUserAgent = app.desktopUserAgent
+            desktopUserAgent = app.desktopUserAgent,
+            showOverExternalApps = isExternalOverlayMode
         )
 
         _uiState.update {
@@ -706,7 +727,13 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                 isClipboardOpen = false,
                 isAltTabOpen = false,
                 windows = state.windows.map { w ->
-                    if (w.id == windowId) w.copy(isMinimized = false, zIndex = z) else w
+                    if (w.id == windowId) {
+                        w.copy(
+                            isMinimized = false,
+                            zIndex = z,
+                            showOverExternalApps = w.showOverExternalApps || isExternalOverlayMode
+                        )
+                    } else w
                 }
             )
         }
@@ -1209,6 +1236,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
     fun startScreensaverNow() {
         closeAllFlyouts()
+        screensaverActivatedAtMs = android.os.SystemClock.elapsedRealtime()
         _uiState.update { it.copy(isScreensaverActive = true) }
     }
 
@@ -1679,7 +1707,13 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     fun toggleOverlayTaskbarInApps() {
         val next = !settings.value.overlayTaskbarInAppsEnabled
         updateSettings { it.copy(overlayTaskbarInAppsEnabled = next) }
-        showToast(if (next) "Auto-hide taskbar inside Android apps enabled" else "Overlay taskbar disabled")
+        showToast(if (next) "Taskbar & floating apps over other apps enabled" else "Overlay taskbar in other apps disabled")
+    }
+
+    fun toggleOverlayAutoHideTaskbar() {
+        val next = !settings.value.overlayAutoHideTaskbar
+        updateSettings { it.copy(overlayAutoHideTaskbar = next) }
+        showToast(if (next) "Overlay taskbar auto-hide (2s) enabled" else "Overlay taskbar stays visible over apps")
     }
 
     fun openAccessibilitySettings() {

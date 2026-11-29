@@ -1,12 +1,14 @@
 package com.bansify.computer.service
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,13 +43,11 @@ object LastAppTracker {
         if (packageName.isNullOrBlank()) return
         currentForegroundPackage = packageName
         if (packageName == context.packageName || packageName in ignoredPackages) return
-        // Ignore input methods / keyboards
         if (packageName.contains("inputmethod", ignoreCase = true) ||
             packageName.contains("keyboard", ignoreCase = true)
         ) return
 
         val pm = context.packageManager
-        // Only remember packages that can actually be re-launched as an app
         val launchable = pm.getLeanbackLaunchIntentForPackage(packageName) != null ||
             pm.getLaunchIntentForPackage(packageName) != null
         if (!launchable) return
@@ -78,12 +78,32 @@ object LastAppTracker {
  */
 object SystemPermissionsHelper {
 
-    fun canDrawOverlays(context: Context): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
-        } else {
-            true
-        }
+    fun canDrawOverlays(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val direct = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        if (direct) return true
+        // On AOSP Android 11 / Android TV boxes, Settings.canDrawOverlays() can lag or report false
+        // even after SYSTEM_ALERT_WINDOW is granted via Settings or AppOps. Verify AppOps directly.
+        return runCatching {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+                ?: return@runCatching false
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    Process.myUid(),
+                    context.packageName
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    Process.myUid(),
+                    context.packageName
+                )
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
+    }
 
     fun openOverlayPermissionSettings(context: Context): Boolean {
         val pkgUri = Uri.parse("package:${context.packageName}")

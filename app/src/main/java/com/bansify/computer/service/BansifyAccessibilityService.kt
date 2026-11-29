@@ -169,16 +169,23 @@ class BansifyAccessibilityService : AccessibilityService() {
             }
             ShortcutTargetType.SYSTEM,
             ShortcutTargetType.WEB_APP -> {
-                val intent = Intent(applicationContext, MainActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                    )
-                    putExtra(EXTRA_SHORTCUT_TYPE, binding.targetType.name)
-                    putExtra(EXTRA_SHORTCUT_TARGET, binding.targetId)
+                val app = applicationContext as? com.bansify.computer.BansifyApplication
+                val vm = app?.sharedDesktopViewModel
+                if (!mainActivityForeground && vm != null && vm.isExternalOverlayMode) {
+                    // Open directly as a floating window over the active Android app!
+                    vm.handleShortcutLaunchExtras(binding.targetType.name, binding.targetId)
+                } else {
+                    val intent = Intent(applicationContext, MainActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        )
+                        putExtra(EXTRA_SHORTCUT_TYPE, binding.targetType.name)
+                        putExtra(EXTRA_SHORTCUT_TARGET, binding.targetId)
+                    }
+                    runCatching { startActivity(intent) }
                 }
-                runCatching { startActivity(intent) }
             }
         }
     }

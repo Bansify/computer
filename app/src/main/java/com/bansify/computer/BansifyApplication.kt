@@ -11,16 +11,21 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.bansify.computer.ui.desktop.AppIconBitmapCache
 import com.bansify.computer.ui.desktop.WallpaperBitmapCache
+import com.bansify.computer.viewmodel.DesktopViewModel
 import java.io.File
 
 /**
  * Memory-conscious Application entry point for low-RAM Android TV boxes (2 GB RAM).
- * - Bounds Coil's MemoryCache to 6 MB (instead of default ~25% of Dalvik heap = 50-64 MB)
- *   and enables RGB_565 + hardware bitmaps.
- * - Responds to onTrimMemory / onLowMemory to release icon, preview, Coil, and hidden wallpaper caches
- *   so backgrounded launcher memory does not bloat ZRAM swap.
+ * - Holds the single shared DesktopViewModel instance so Home Desktop (MainActivity) and
+ *   Global System Overlay (same WindowsTaskbar + floating built-in apps over any Android app)
+ *   share 100% live windows, pinned apps, and settings without duplicating state.
+ * - Bounds Coil's MemoryCache to 6 MB and responds to onTrimMemory / onLowMemory.
  */
 class BansifyApplication : Application(), ImageLoaderFactory {
+
+    val sharedDesktopViewModel: DesktopViewModel by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DesktopViewModel(this)
+    }
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)

@@ -11,40 +11,191 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.util.TypedValue
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Recomposer
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.platform.compositionContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.bansify.computer.BansifyApplication
 import com.bansify.computer.MainActivity
-import com.bansify.computer.data.local.SettingsDataStore
-import com.bansify.computer.data.repository.AndroidAppsProvider
-import com.bansify.computer.model.AppKind
+import com.bansify.computer.R
 import com.bansify.computer.model.DesktopSettings
+import com.bansify.computer.model.DesktopWindow
+import com.bansify.computer.model.WindowSnapState
+import com.bansify.computer.ui.desktop.OverlayExactTaskbarContent
+import com.bansify.computer.ui.desktop.OverlayFloatingAppWindowContent
+import com.bansify.computer.ui.desktop.OverlayFlyoutContent
+import com.bansify.computer.viewmodel.DesktopUiState
+import com.bansify.computer.viewmodel.DesktopViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
- * Custom root FrameLayout that intercepts hover and touch events at the ViewGroup root BEFORE
- * child buttons/icons can consume them. This prevents false HOVER_EXIT events when moving the
- * mouse across taskbar buttons and enables crisp outside-click collapse.
+ * Proper Lifecycle + SavedState + ViewModelStore owner for hosting Jetpack Compose trees
+ * inside Android WindowManager overlays with zero memory leaks on detach.
+ */
+private class OverlayComposeLifecycleOwner :
+    LifecycleOwner,
+    SavedStateRegistryOwner,
+    ViewModelStoreOwner {
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val savedStateController = SavedStateRegistryController.create(this)
+    override val viewModelStore: ViewModelStore = ViewModelStore()
+
+    override val lifecycle: Lifecycle
+        get() = lifecycleRegistry
+
+    override val savedStateRegistry: SavedStateRegistry
+        get() = savedStateController.savedStateRegistry
+
+    fun start() {
+        savedStateController.performAttach()
+        savedStateController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
+
+    fun stopAndDestroy() {
+        runCatching {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
+        viewModelStore.clear()
+    }
+}
+
+/**
+ * Self-contained WindowManager + ComposeView host with dedicated AndroidUiDispatcher Recomposer.
+ * Completely disposes its Compose tree and Recomposer when detached so idle RAM returns to ~0 MB.
+ */
+private class ManagedComposeOverlayWindow(
+    private val themedContext: Context,
+    private val windowManager: WindowManager,
+    val rootContainer: FrameLayout
+) {
+    private val owner = OverlayComposeLifecycleOwner()
+    private val coroutineContext = AndroidUiDispatcher.CurrentThread
+    private val scope = CoroutineScope(coroutineContext + SupervisorJob())
+    private val recomposer = Recomposer(coroutineContext)
+    private val composeView = ComposeView(themedContext)
+    var layoutParams: WindowManager.LayoutParams? = null
+    var attached: Boolean = false
+        private set
+
+    fun attach(
+        params: WindowManager.LayoutParams,
+        content: @Composable () -> Unit
+    ): Boolean {
+        owner.start()
+        rootContainer.setViewTreeLifecycleOwner(owner)
+        rootContainer.setViewTreeSavedStateRegistryOwner(owner)
+        rootContainer.setViewTreeViewModelStoreOwner(owner)
+
+        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        composeView.setViewTreeLifecycleOwner(owner)
+        composeView.setViewTreeSavedStateRegistryOwner(owner)
+        composeView.setViewTreeViewModelStoreOwner(owner)
+        composeView.compositionContext = recomposer
+        composeView.setContent(content)
+
+        rootContainer.removeAllViews()
+        rootContainer.addView(
+            composeView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        scope.launch {
+            runCatching { recomposer.runRecomposeAndApplyChanges() }
+        }
+
+        val ok = runCatching {
+            windowManager.addView(rootContainer, params)
+            true
+        }.onFailure { err ->
+            Log.w("BansifyComposeOverlay", "addView failed (type=${params.type}): ${err.message}")
+        }.getOrDefault(false)
+
+        if (ok) {
+            layoutParams = params
+            attached = true
+        } else {
+            detach()
+        }
+        return ok
+    }
+
+    fun updateLayout(mutate: (WindowManager.LayoutParams) -> Unit) {
+        val lp = layoutParams ?: return
+        if (!attached || !rootContainer.isAttachedToWindow) return
+        mutate(lp)
+        runCatching { windowManager.updateViewLayout(rootContainer, lp) }
+    }
+
+    fun bringToFront() {
+        val lp = layoutParams ?: return
+        if (!attached || !rootContainer.isAttachedToWindow) return
+        runCatching {
+            windowManager.removeViewImmediate(rootContainer)
+            windowManager.addView(rootContainer, lp)
+        }
+    }
+
+    fun isAlive(): Boolean = attached && rootContainer.isAttachedToWindow
+
+    fun detach() {
+        attached = false
+        runCatching { composeView.disposeComposition() }
+        runCatching { recomposer.cancel() }
+        scope.cancel()
+        runCatching {
+            if (rootContainer.parent != null || rootContainer.isAttachedToWindow) {
+                windowManager.removeViewImmediate(rootContainer)
+            }
+        }
+        owner.stopAndDestroy()
+        layoutParams = null
+    }
+}
+
+/**
+ * Intercepts hover & outside-touch at the ViewGroup root BEFORE Compose child buttons consume them.
  */
 private class OverlayInteractiveContainer(
     context: Context,
     private val onHoverActive: () -> Unit,
     private val onHoverExited: () -> Unit,
     private val onOutsideTouch: () -> Unit,
+    private val onInsideTouchDown: () -> Unit,
     private val onInsideTouchUp: () -> Unit
 ) : FrameLayout(context) {
 
@@ -63,8 +214,7 @@ private class OverlayInteractiveContainer(
                 onOutsideTouch()
                 return false
             }
-            MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_MOVE -> onHoverActive()
+            MotionEvent.ACTION_DOWN -> onInsideTouchDown()
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> onInsideTouchUp()
         }
@@ -73,8 +223,7 @@ private class OverlayInteractiveContainer(
 }
 
 /**
- * Custom collapsed edge trigger strip that expands on any mouse hover along the bottom edge
- * (except clicks on the far bottom-right Home switch zone).
+ * Ultra-light native collapsed edge trigger strip (ZERO Compose when taskbar is hidden!).
  */
 private class OverlayHandleContainer(
     context: Context,
@@ -93,15 +242,11 @@ private class OverlayHandleContainer(
 }
 
 /**
- * Lightweight native-View global overlay controller (<1 MB RAM, zero Compose overhead).
- * Works reliably across Android TV & Set-Top Boxes (including AOSP Android 11):
- * - Prefers TYPE_ACCESSIBILITY_OVERLAY when hosted by BansifyAccessibilityService (renders above
- *   fullscreen/immersive TV apps reliably), with automatic fallback to TYPE_APPLICATION_OVERLAY.
- * - Collapsed state: only a subtle centered bottom line pill (matching Desktop Auto-Hide), plus
- *   a flush bottom-right corner hotspot to jump straight to Home.
- * - Hovering or clicking the bottom edge expands the dark #212121 Fluent floating taskbar;
- *   moving the mouse away auto-hides it back to the pill in exactly 2 seconds (2000ms),
- *   and clicking outside into the app hides it cleanly.
+ * Unified Global Compose Overlay Controller for Bansify Computer.
+ * Renders the EXACT same Desktop WindowsTaskbar, Start Menu, Quick Settings, Notifications,
+ * Clipboard, Run Dialog, AND ALL built-in floating apps (Browser, Files, Store, Notepad,
+ * Calculator, Terminal, Settings, Task Manager, Media Viewer, Web Apps) right on top of
+ * any running Android app — with zero duplicate UI code and zero Compose RAM when collapsed.
  */
 class GlobalOverlayTaskbarManager(
     private val windowContext: Context,
@@ -109,44 +254,64 @@ class GlobalOverlayTaskbarManager(
     private val onGoHome: () -> Unit
 ) {
     private val appContext: Context = windowContext.applicationContext
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val themedContext: Context = ContextThemeWrapper(windowContext, R.style.Theme_MyApplication)
+    private val viewModel: DesktopViewModel = (appContext as BansifyApplication).sharedDesktopViewModel
     private val windowManager = windowContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var handleView: View? = null
-    private var expandedBarView: View? = null
+    private var taskbarHost: ManagedComposeOverlayWindow? = null
+    private var flyoutHost: ManagedComposeOverlayWindow? = null
+    private val floatingHosts = LinkedHashMap<String, ManagedComposeOverlayWindow>()
     private var dimmerView: View? = null
-    private var clockTimeView: TextView? = null
-    private var clockDateView: TextView? = null
 
     private var isExternalAppActive = false
-    private var isExpanded = false
-    private var isMouseOverBar = false
+    private var isTaskbarExpanded = false
+    private var isMouseOverTaskbar = false
+    private var lastRaisedWindowId: String? = null
     private var currentSettings = DesktopSettings()
+    private var currentUiState = DesktopUiState()
 
     private val autoHideRunnable = Runnable {
-        if (!isMouseOverBar) {
-            collapseToHandle()
+        if (currentSettings.overlayAutoHideTaskbar && !isMouseOverTaskbar && !hasOpenOverlayFlyout()) {
+            collapseTaskbarToHandle()
         }
     }
 
-    private val clockTickRunnable = object : Runnable {
-        override fun run() {
-            if (isExpanded && clockTimeView != null) {
-                val now = Date()
-                clockTimeView?.text = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now)
-                clockDateView?.text = SimpleDateFormat("dd/MM/yy", Locale.getDefault()).format(now)
-                mainHandler.postDelayed(this, 10_000L)
+    init {
+        observerScope.launch {
+            viewModel.uiState.collect { state ->
+                currentUiState = state
+                if (isExternalAppActive) {
+                    syncFlyoutOverlay()
+                    syncFloatingAppWindows()
+                    updateViewModelOverlayFlag()
+                }
+            }
+        }
+        observerScope.launch {
+            viewModel.settings.collect { settings ->
+                val heightOrScaleChanged =
+                    currentSettings.taskbarHeightDp != settings.taskbarHeightDp ||
+                        currentSettings.uiScalePercent != settings.uiScalePercent
+                currentSettings = settings
+                if (isExternalAppActive) {
+                    syncAllOverlayLayers(recreateTaskbar = heightOrScaleChanged)
+                } else {
+                    syncDimmerOverlay()
+                }
             }
         }
     }
 
     fun updateSettings(settings: DesktopSettings) {
         mainHandler.post {
-            val pinsChanged = currentSettings.pinnedTaskbarSystemKinds != settings.pinnedTaskbarSystemKinds ||
-                currentSettings.pinnedTaskbarAndroidPackages != settings.pinnedTaskbarAndroidPackages ||
-                currentSettings.taskbarHeightDp != settings.taskbarHeightDp
+            val heightOrScaleChanged =
+                currentSettings.taskbarHeightDp != settings.taskbarHeightDp ||
+                    currentSettings.uiScalePercent != settings.uiScalePercent
             currentSettings = settings
-            syncOverlayState(rebuildExpanded = pinsChanged)
+            syncAllOverlayLayers(recreateTaskbar = heightOrScaleChanged)
         }
     }
 
@@ -160,27 +325,26 @@ class GlobalOverlayTaskbarManager(
     fun setExternalAppActive(active: Boolean) {
         mainHandler.post {
             if (isExternalAppActive == active) {
-                if (active) {
-                    ensureAttachedLocked()
-                }
+                if (active) ensureAttachedLocked()
                 syncDimmerOverlay()
+                updateViewModelOverlayFlag()
                 return@post
             }
             isExternalAppActive = active
             if (!active) {
-                isExpanded = false
-                isMouseOverBar = false
+                isTaskbarExpanded = false
+                isMouseOverTaskbar = false
                 mainHandler.removeCallbacks(autoHideRunnable)
-                mainHandler.removeCallbacks(clockTickRunnable)
+                tearDownAllInteractiveOverlaysLocked()
+            } else {
+                isTaskbarExpanded = !currentSettings.overlayAutoHideTaskbar
+                syncAllOverlayLayers(recreateTaskbar = false)
             }
-            syncOverlayState(rebuildExpanded = false)
+            syncDimmerOverlay()
+            updateViewModelOverlayFlag()
         }
     }
 
-    /**
-     * Self-healing check invoked when Android switches between external apps or permissions change.
-     * Re-attaches the bottom pill if the OS detached it or if overlay permission was just granted.
-     */
     fun ensureAttachedIfExternal() {
         mainHandler.post {
             if (isExternalAppActive) {
@@ -190,135 +354,113 @@ class GlobalOverlayTaskbarManager(
     }
 
     fun destroy() {
+        observerScope.cancel()
         mainHandler.post {
             mainHandler.removeCallbacksAndMessages(null)
-            removeViewSafe(handleView)
-            removeViewSafe(expandedBarView)
+            tearDownAllInteractiveOverlaysLocked()
             removeViewSafe(dimmerView)
-            handleView = null
-            expandedBarView = null
             dimmerView = null
-            clockTimeView = null
-            clockDateView = null
-            isExpanded = false
-            isMouseOverBar = false
             isExternalAppActive = false
+            isTaskbarExpanded = false
+            isMouseOverTaskbar = false
+            viewModel.setOverlayUiActive(externalMode = false, overlayExpandedOrWindowsVisible = false)
         }
     }
 
     private fun canRenderOverlay(): Boolean {
-        if (useAccessibilityWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            return true
-        }
-        return SystemPermissionsHelper.canDrawOverlays(appContext)
+        if (SystemPermissionsHelper.canDrawOverlays(appContext)) return true
+        return useAccessibilityWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+    }
+
+    private fun hasOpenOverlayFlyout(): Boolean =
+        currentUiState.isStartMenuOpen ||
+            currentUiState.isQuickSettingsOpen ||
+            currentUiState.isNotificationCenterOpen ||
+            currentUiState.isClipboardOpen ||
+            currentUiState.isRunDialogOpen
+
+    private fun updateViewModelOverlayFlag() {
+        val visible = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled &&
+            (isTaskbarExpanded || hasOpenOverlayFlyout() || floatingHosts.isNotEmpty())
+        viewModel.setOverlayUiActive(
+            externalMode = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled,
+            overlayExpandedOrWindowsVisible = visible
+        )
     }
 
     private fun ensureAttachedLocked() {
         syncDimmerOverlay()
-        val shouldShow = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()
-        if (!shouldShow) {
-            clearTaskbarViewsLocked()
+        val enabled = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()
+        if (!enabled) {
+            tearDownAllInteractiveOverlaysLocked()
+            updateViewModelOverlayFlag()
             return
         }
-        if (isExpanded) {
-            val bar = expandedBarView
-            if (bar == null || !bar.isAttachedToWindow) {
-                expandedBarView = null
-                showExpandedBar()
+        if (isTaskbarExpanded || !currentSettings.overlayAutoHideTaskbar || hasOpenOverlayFlyout()) {
+            if (taskbarHost?.isAlive() != true) {
+                showExactComposeTaskbar()
             }
         } else {
-            val handle = handleView
-            if (handle == null || !handle.isAttachedToWindow) {
+            if (handleView?.isAttachedToWindow != true) {
                 handleView = null
-                showHandleStrip()
+                showCollapsedHandlePill()
             }
         }
+        syncFlyoutOverlay()
+        syncFloatingAppWindows()
+        updateViewModelOverlayFlag()
     }
 
-    private fun syncOverlayState(rebuildExpanded: Boolean) {
+    private fun syncAllOverlayLayers(recreateTaskbar: Boolean) {
         syncDimmerOverlay()
-        val shouldShow = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()
-
-        if (!shouldShow) {
-            clearTaskbarViewsLocked()
+        val enabled = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()
+        if (!enabled) {
+            tearDownAllInteractiveOverlaysLocked()
+            updateViewModelOverlayFlag()
             return
         }
 
-        if (isExpanded) {
-            if (rebuildExpanded || expandedBarView?.isAttachedToWindow == false) {
-                removeViewSafe(expandedBarView)
-                expandedBarView = null
-                clockTimeView = null
-                clockDateView = null
-            }
-            showExpandedBar()
-        } else {
-            if (handleView?.isAttachedToWindow == false) {
-                handleView = null
-            }
-            showHandleStrip()
+        if (!currentSettings.overlayAutoHideTaskbar) {
+            isTaskbarExpanded = true
+            mainHandler.removeCallbacks(autoHideRunnable)
         }
+
+        if (isTaskbarExpanded || hasOpenOverlayFlyout()) {
+            if (recreateTaskbar) {
+                taskbarHost?.detach()
+                taskbarHost = null
+            }
+            showExactComposeTaskbar()
+        } else {
+            showCollapsedHandlePill()
+        }
+        syncFlyoutOverlay()
+        syncFloatingAppWindows()
+        updateViewModelOverlayFlag()
     }
 
-    private fun clearTaskbarViewsLocked() {
+    private fun tearDownAllInteractiveOverlaysLocked() {
         removeViewSafe(handleView)
-        removeViewSafe(expandedBarView)
         handleView = null
-        expandedBarView = null
-        clockTimeView = null
-        clockDateView = null
-        isExpanded = false
-        isMouseOverBar = false
+        taskbarHost?.detach()
+        taskbarHost = null
+        flyoutHost?.detach()
+        flyoutHost = null
+        floatingHosts.values.forEach { it.detach() }
+        floatingHosts.clear()
         mainHandler.removeCallbacks(autoHideRunnable)
-        mainHandler.removeCallbacks(clockTickRunnable)
     }
 
-    private fun syncDimmerOverlay() {
-        val brightness = currentSettings.brightnessPercent.coerceIn(15, 100)
-        if (!isExternalAppActive || !canRenderOverlay() || brightness >= 100) {
-            removeViewSafe(dimmerView)
-            dimmerView = null
-            return
-        }
-        val alpha = (((100 - brightness) / 100f) * 0.72f).coerceIn(0f, 0.72f)
-        val scrimColor = Color.argb((alpha * 255).toInt(), 0, 0, 0)
-        val existing = dimmerView
-        if (existing == null || !existing.isAttachedToWindow) {
-            dimmerView = null
-            val view = View(windowContext).apply {
-                setBackgroundColor(scrimColor)
-            }
-            val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-            if (addOverlayViewWithFallback(
-                    view = view,
-                    width = WindowManager.LayoutParams.MATCH_PARENT,
-                    height = WindowManager.LayoutParams.MATCH_PARENT,
-                    flags = flags,
-                    gravity = Gravity.TOP or Gravity.START
-                )
-            ) {
-                dimmerView = view
-            }
-        } else {
-            existing.setBackgroundColor(scrimColor)
-        }
-    }
+    // --- Layer 1: Ultra-Light Native Bottom Handle Pill (0 MB Compose RAM while hidden) ---
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun showHandleStrip() {
-        removeViewSafe(expandedBarView)
-        expandedBarView = null
-        clockTimeView = null
-        clockDateView = null
-        mainHandler.removeCallbacks(clockTickRunnable)
+    private fun showCollapsedHandlePill() {
+        taskbarHost?.detach()
+        taskbarHost = null
 
         if (handleView != null && handleView?.isAttachedToWindow == true) return
         handleView = null
 
-        val stripHeight = dp(14)
         val container = OverlayHandleContainer(
             context = windowContext,
             onExpandTriggered = { expandTaskbar() }
@@ -328,12 +470,11 @@ class GlobalOverlayTaskbarManager(
             setOnClickListener { expandTaskbar() }
         }
 
-        // Subtle centered bottom indicator line matching Desktop Auto-Hide pill,
-        // with a delicate dark hairline stroke so it stays crisp over both light & dark apps.
+        // Exact subtle centered pill matching Desktop Auto-Hide, crisp on light & dark apps
         val pill = View(windowContext).apply {
             background = GradientDrawable().apply {
-                setColor(Color.argb(210, 255, 255, 255))
-                setStroke(dp(1), Color.argb(120, 0, 0, 0))
+                setColor(Color.argb(215, 255, 255, 255))
+                setStroke(dp(1), Color.argb(128, 0, 0, 0))
                 cornerRadius = dp(3).toFloat()
             }
         }
@@ -345,7 +486,7 @@ class GlobalOverlayTaskbarManager(
             }
         )
 
-        // Flush bottom-right corner Home switch hotspot even while taskbar is collapsed
+        // Flush bottom-right corner direct Home switch zone
         val rightCornerHotspot = View(windowContext).apply {
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { onGoHome() }
@@ -361,10 +502,10 @@ class GlobalOverlayTaskbarManager(
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
 
-        if (addOverlayViewWithFallback(
+        if (addNativeViewWithFallback(
                 view = container,
                 width = WindowManager.LayoutParams.MATCH_PARENT,
-                height = stripHeight,
+                height = dp(14),
                 flags = flags,
                 gravity = Gravity.BOTTOM or Gravity.FILL_HORIZONTAL
             )
@@ -376,288 +517,463 @@ class GlobalOverlayTaskbarManager(
     private fun expandTaskbar() {
         if (!isExternalAppActive || !currentSettings.overlayTaskbarInAppsEnabled) return
         if (!canRenderOverlay()) return
-        isExpanded = true
-        isMouseOverBar = false
-        showExpandedBar()
-        scheduleAutoHide()
+        isTaskbarExpanded = true
+        isMouseOverTaskbar = false
+        showExactComposeTaskbar()
+        if (currentSettings.overlayAutoHideTaskbar) {
+            scheduleAutoHide()
+        }
+        updateViewModelOverlayFlag()
     }
 
-    private fun collapseToHandle() {
-        isExpanded = false
-        isMouseOverBar = false
+    private fun collapseTaskbarToHandle() {
+        if (!currentSettings.overlayAutoHideTaskbar) return
+        isTaskbarExpanded = false
+        isMouseOverTaskbar = false
         mainHandler.removeCallbacks(autoHideRunnable)
-        mainHandler.removeCallbacks(clockTickRunnable)
-        if (isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()) {
-            showHandleStrip()
-        } else {
-            clearTaskbarViewsLocked()
+        if (hasOpenOverlayFlyout()) {
+            viewModel.closeAllFlyouts()
         }
+        if (isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()) {
+            showCollapsedHandlePill()
+        } else {
+            taskbarHost?.detach()
+            taskbarHost = null
+        }
+        updateViewModelOverlayFlag()
     }
 
     private fun scheduleAutoHide() {
         mainHandler.removeCallbacks(autoHideRunnable)
-        mainHandler.postDelayed(autoHideRunnable, AUTO_HIDE_TIMEOUT_MS)
+        if (currentSettings.overlayAutoHideTaskbar) {
+            mainHandler.postDelayed(autoHideRunnable, AUTO_HIDE_TIMEOUT_MS)
+        }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun showExpandedBar() {
+    // --- Layer 2: EXACT SAME Desktop WindowsTaskbar Composable ---
+
+    private fun showExactComposeTaskbar() {
+        val wm = windowManager ?: return
         removeViewSafe(handleView)
         handleView = null
 
-        if (expandedBarView != null && expandedBarView?.isAttachedToWindow == true) {
-            scheduleAutoHide()
+        if (taskbarHost?.isAlive() == true) {
+            if (currentSettings.overlayAutoHideTaskbar && !isMouseOverTaskbar && !hasOpenOverlayFlyout()) {
+                scheduleAutoHide()
+            }
             return
         }
-        expandedBarView = null
+        taskbarHost?.detach()
+        taskbarHost = null
 
-        val barHeight = dp(currentSettings.taskbarHeightDp.coerceIn(48, 62))
-        val outerRoot = OverlayInteractiveContainer(
-            context = windowContext,
+        val container = OverlayInteractiveContainer(
+            context = themedContext,
             onHoverActive = {
-                isMouseOverBar = true
+                isMouseOverTaskbar = true
                 mainHandler.removeCallbacks(autoHideRunnable)
             },
             onHoverExited = {
-                isMouseOverBar = false
-                scheduleAutoHide()
+                isMouseOverTaskbar = false
+                if (!hasOpenOverlayFlyout()) scheduleAutoHide()
             },
             onOutsideTouch = {
-                // Clicking anywhere inside the underlying app immediately collapses the overlay taskbar
-                collapseToHandle()
+                if (currentSettings.overlayAutoHideTaskbar && !hasOpenOverlayFlyout()) {
+                    collapseTaskbarToHandle()
+                }
+            },
+            onInsideTouchDown = {
+                isMouseOverTaskbar = true
+                mainHandler.removeCallbacks(autoHideRunnable)
             },
             onInsideTouchUp = {
-                isMouseOverBar = false
-                scheduleAutoHide()
+                isMouseOverTaskbar = false
+                if (!hasOpenOverlayFlyout()) scheduleAutoHide()
             }
         )
 
-        val barBody = LinearLayout(windowContext).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F0212121"))
-        }
-
-        // Top 1dp subtle Fluent hairline border
-        barBody.addView(
-            View(windowContext).apply { setBackgroundColor(Color.parseColor("#3DFFFFFF")) },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
-        )
-
-        val row = LinearLayout(windowContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, 0, 0) // Zero right padding so bottom-right corner is completely flush
-        }
-
-        // 1. Start / Home Button
-        row.addView(
-            createOverlayBadgeButton(
-                label = "Start",
-                accentColor = Color.parseColor("#3898FF"),
-                symbol = "⊞",
-                onClick = {
-                    collapseToHandle()
-                    launchDesktopAction(BansifyAccessibilityService.EXTRA_OPEN_START_MENU)
-                }
-            )
-        )
-
-        // 2. Wide Fluent Search Pill
-        val searchPill = LinearLayout(windowContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FF2E2E2E"))
-                setStroke(dp(1), Color.parseColor("#3DFFFFFF"))
-                cornerRadius = dp(18).toFloat()
-            }
-            setPadding(dp(14), dp(6), dp(18), dp(6))
-            setOnClickListener {
-                collapseToHandle()
-                launchDesktopAction(BansifyAccessibilityService.EXTRA_OPEN_START_SEARCH)
-            }
-        }
-        searchPill.addView(
-            TextView(windowContext).apply {
-                text = "🔍   Search apps, files & web..."
-                setTextColor(Color.parseColor("#E0E0E0"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                maxLines = 1
-            }
-        )
-        row.addView(
-            searchPill,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply {
-                marginStart = dp(8)
-                marginEnd = dp(8)
-            }
-        )
-
-        // 3. Scrollable Pinned Apps Strip (System + Pinned Android Apps)
-        val scroll = HorizontalScrollView(windowContext).apply {
-            isHorizontalScrollBarEnabled = false
-        }
-        val appsStrip = LinearLayout(windowContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val systemOrder = listOf(
-            AppKind.FILE_EXPLORER to ("Files" to Color.parseColor("#F59E0B")),
-            AppKind.BANSIFY_BROWSER to ("Browser" to Color.parseColor("#3B82F6")),
-            AppKind.BANSIFY_STORE to ("Store" to Color.parseColor("#10B981")),
-            AppKind.TERMINAL to ("Terminal" to Color.parseColor("#6366F1")),
-            AppKind.SETTINGS to ("Settings" to Color.parseColor("#64748B"))
-        )
-        systemOrder.filter { it.first.name in currentSettings.pinnedTaskbarSystemKinds }
-            .forEach { (kind, meta) ->
-                appsStrip.addView(
-                    createOverlayBadgeButton(
-                        label = meta.first,
-                        accentColor = meta.second,
-                        symbol = meta.first.take(1),
-                        onClick = {
-                            collapseToHandle()
-                            launchSystemApp(kind)
-                        }
-                    ),
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        marginEnd = dp(5)
-                    }
-                )
-            }
-
-        // Pinned Android apps (real crisp app icons loaded lightly via PackageManager)
-        val pm = appContext.packageManager
-        currentSettings.pinnedTaskbarAndroidPackages.take(10).forEach { pkg ->
-            val iconDrawable = runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
-            if (iconDrawable != null) {
-                val iconBox = FrameLayout(windowContext).apply {
-                    background = createRoundedBg(Color.TRANSPARENT)
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    setOnClickListener {
-                        collapseToHandle()
-                        AndroidAppsProvider(appContext).launchApp(pkg)
-                    }
-                }
-                val iv = ImageView(windowContext).apply {
-                    setImageDrawable(iconDrawable)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                }
-                iconBox.addView(iv, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
-                appsStrip.addView(
-                    iconBox,
-                    LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                        marginEnd = dp(4)
-                    }
-                )
-            }
-        }
-
-        scroll.addView(appsStrip)
-        row.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-
-        // 4. Right Tray: Quick Settings pill + Two-line Clock/Date + Flush Bottom-Right Home Switch Corner
-        val quickBtn = TextView(windowContext).apply {
-            text = "Wi-Fi • Vol • Bright"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            background = createRoundedBg(Color.parseColor("#24FFFFFF"))
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            setOnClickListener {
-                collapseToHandle()
-                launchDesktopAction(BansifyAccessibilityService.EXTRA_OPEN_QUICK_SETTINGS)
-            }
-        }
-        row.addView(
-            quickBtn,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = dp(6)
-            }
-        )
-
-        val now = Date()
-        val clockBox = LinearLayout(windowContext).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(8), 0)
-        }
-        val timeTv = TextView(windowContext).apply {
-            text = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            gravity = Gravity.END
-        }
-        val dateTv = TextView(windowContext).apply {
-            text = SimpleDateFormat("dd/MM/yy", Locale.getDefault()).format(now)
-            setTextColor(Color.parseColor("#B8B8B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            gravity = Gravity.END
-        }
-        clockBox.addView(timeTv)
-        clockBox.addView(dateTv)
-        clockTimeView = timeTv
-        clockDateView = dateTv
-        row.addView(clockBox)
-
-        // Flush Bottom-Right Corner Switch Zone (26dp wide, full height, zero right margin!)
-        val cornerZone = FrameLayout(windowContext).apply {
-            setBackgroundColor(Color.parseColor("#1AFFFFFF"))
-            setOnClickListener {
-                collapseToHandle()
-                onGoHome()
-            }
-        }
-        val sliver = View(windowContext).apply {
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#B8FFFFFF"))
-                cornerRadius = dp(2).toFloat()
-            }
-        }
-        cornerZone.addView(
-            sliver,
-            FrameLayout.LayoutParams(dp(4), dp(28)).apply {
-                gravity = Gravity.CENTER
-            }
-        )
-        row.addView(cornerZone, LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.MATCH_PARENT))
-
-        barBody.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        outerRoot.addView(
-            barBody,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        )
-
-        // Smooth subtle slide-up reveal
-        barBody.alpha = 0f
-        barBody.translationY = dp(18).toFloat()
+        val scaleFactor = currentSettings.uiScalePercent.coerceIn(80, 150) / 100f
+        val barHeightPx = (dp(currentSettings.taskbarHeightDp.coerceIn(44, 68)) * scaleFactor)
+            .roundToInt()
+            .coerceAtLeast(dp(46))
 
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
 
-        if (addOverlayViewWithFallback(
-                view = outerRoot,
-                width = WindowManager.LayoutParams.MATCH_PARENT,
-                height = barHeight,
-                flags = flags,
-                gravity = Gravity.BOTTOM or Gravity.FILL_HORIZONTAL
-            )
+        val host = attachComposeWithFallback(
+            wm = wm,
+            rootContainer = container,
+            width = WindowManager.LayoutParams.MATCH_PARENT,
+            height = barHeightPx,
+            x = 0,
+            y = 0,
+            flags = flags,
+            gravity = Gravity.BOTTOM or Gravity.FILL_HORIZONTAL
         ) {
-            expandedBarView = outerRoot
-            barBody.animate().alpha(1f).translationY(0f).setDuration(140L).start()
-            mainHandler.removeCallbacks(clockTickRunnable)
-            mainHandler.postDelayed(clockTickRunnable, 10_000L)
+            OverlayExactTaskbarContent(
+                viewModel = viewModel,
+                onGoHome = {
+                    viewModel.closeAllFlyouts()
+                    onGoHome()
+                },
+                onCollapseOverlayTaskbar = {
+                    if (currentSettings.overlayAutoHideTaskbar) {
+                        collapseTaskbarToHandle()
+                    }
+                }
+            )
+        }
+        taskbarHost = host
+    }
+
+    // --- Layer 3: Exact Start Menu / Quick Settings / Notifications / Clipboard / Run Flyout ---
+
+    private fun syncFlyoutOverlay() {
+        val wm = windowManager ?: return
+        val shouldShow = isExternalAppActive &&
+            currentSettings.overlayTaskbarInAppsEnabled &&
+            canRenderOverlay() &&
+            hasOpenOverlayFlyout()
+
+        if (!shouldShow) {
+            flyoutHost?.detach()
+            flyoutHost = null
+            if (isTaskbarExpanded && currentSettings.overlayAutoHideTaskbar && !isMouseOverTaskbar) {
+                scheduleAutoHide()
+            }
+            return
+        }
+
+        mainHandler.removeCallbacks(autoHideRunnable)
+        if (!isTaskbarExpanded) {
+            isTaskbarExpanded = true
+            showExactComposeTaskbar()
+        }
+
+        if (flyoutHost?.isAlive() == true) return
+        flyoutHost?.detach()
+        flyoutHost = null
+
+        val (_, screenH) = screenDimensionsPx()
+        val scaleFactor = currentSettings.uiScalePercent.coerceIn(80, 150) / 100f
+        val barHeightPx = (dp(currentSettings.taskbarHeightDp.coerceIn(44, 68)) * scaleFactor).roundToInt()
+        val flyoutAreaH = (screenH - barHeightPx).coerceAtLeast(dp(260))
+
+        val container = OverlayInteractiveContainer(
+            context = themedContext,
+            onHoverActive = { mainHandler.removeCallbacks(autoHideRunnable) },
+            onHoverExited = {},
+            onOutsideTouch = { viewModel.closeAllFlyouts() },
+            onInsideTouchDown = {},
+            onInsideTouchUp = {}
+        )
+
+        // Focusable (NO FLAG_NOT_FOCUSABLE) so user can type directly in Start Search & Run Dialog!
+        val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+
+        flyoutHost = attachComposeWithFallback(
+            wm = wm,
+            rootContainer = container,
+            width = WindowManager.LayoutParams.MATCH_PARENT,
+            height = flyoutAreaH,
+            x = 0,
+            y = barHeightPx,
+            flags = flags,
+            gravity = Gravity.BOTTOM or Gravity.FILL_HORIZONTAL
+        ) {
+            OverlayFlyoutContent(
+                viewModel = viewModel,
+                onGoHome = {
+                    viewModel.closeAllFlyouts()
+                    onGoHome()
+                },
+                onDismiss = { viewModel.closeAllFlyouts() }
+            )
         }
     }
 
-    private fun addOverlayViewWithFallback(
+    // --- Layer 4: Individual Tight-Sized Floating Built-In & Web App Windows Over Any Android App ---
+
+    private fun syncFloatingAppWindows() {
+        val wm = windowManager ?: return
+        val enabled = isExternalAppActive && currentSettings.overlayTaskbarInAppsEnabled && canRenderOverlay()
+        if (!enabled) {
+            floatingHosts.values.forEach { it.detach() }
+            floatingHosts.clear()
+            return
+        }
+
+        val desiredWindows = currentUiState.windows
+            .filter {
+                it.desktopId == currentUiState.currentDesktopId &&
+                    it.showOverExternalApps &&
+                    !it.isMinimized
+            }
+            .sortedBy { it.zIndex }
+
+        val desiredIds = desiredWindows.map { it.id }.toSet()
+
+        // 1. Detach & dispose any minimized or closed floating windows immediately (frees RAM & WebViews)
+        val toRemove = floatingHosts.keys.filterNot { it in desiredIds }
+        toRemove.forEach { id ->
+            floatingHosts.remove(id)?.detach()
+        }
+
+        val (screenW, screenH) = screenDimensionsPx()
+        val scaleFactor = currentSettings.uiScalePercent.coerceIn(80, 150) / 100f
+        val barReservePx = if (!currentSettings.overlayAutoHideTaskbar) {
+            (dp(currentSettings.taskbarHeightDp.coerceIn(44, 68)) * scaleFactor).roundToInt()
+        } else {
+            dp(16)
+        }
+        val workspaceWpx = screenW.coerceAtLeast(dp(360))
+        val workspaceHpx = (screenH - barReservePx).coerceAtLeast(dp(260))
+        val scaledDensity = appContext.resources.displayMetrics.density * scaleFactor
+        val workspaceWDp = (workspaceWpx / scaledDensity).dp
+        val workspaceHDp = (workspaceHpx / scaledDensity).dp
+
+        // 2. Attach new floating windows or smoothly update bounds of existing ones
+        desiredWindows.forEach { win ->
+            val bounds = computeFloatingWindowBoundsPx(
+                win = win,
+                workspaceWpx = workspaceWpx,
+                workspaceHpx = workspaceHpx,
+                scaledDensity = scaledDensity
+            )
+            val existing = floatingHosts[win.id]
+            if (existing != null && existing.isAlive()) {
+                existing.updateLayout { lp ->
+                    lp.x = bounds.x
+                    lp.y = bounds.y
+                    lp.width = bounds.w
+                    lp.height = bounds.h
+                }
+            } else {
+                existing?.detach()
+                val winId = win.id
+                var hostRef: ManagedComposeOverlayWindow? = null
+
+                val container = OverlayInteractiveContainer(
+                    context = themedContext,
+                    onHoverActive = {},
+                    onHoverExited = {},
+                    onOutsideTouch = {
+                        // Clicking outside into the underlying Android app yields keyboard focus
+                        // immediately while keeping our floating window visible right beside it!
+                        hostRef?.updateLayout { lp ->
+                            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        }
+                    },
+                    onInsideTouchDown = {
+                        // Clicking inside restores keyboard typing focus to this floating window
+                        hostRef?.updateLayout { lp ->
+                            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                        }
+                    },
+                    onInsideTouchUp = {}
+                )
+
+                val isFocused = currentUiState.activeWindowId == winId
+                val baseFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                val initialFlags = if (isFocused) {
+                    baseFlags
+                } else {
+                    baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                }
+
+                val attachedHost = attachComposeWithFallback(
+                    wm = wm,
+                    rootContainer = container,
+                    width = bounds.w,
+                    height = bounds.h,
+                    x = bounds.x,
+                    y = bounds.y,
+                    flags = initialFlags,
+                    gravity = Gravity.TOP or Gravity.START
+                ) {
+                    OverlayFloatingAppWindowContent(
+                        viewModel = viewModel,
+                        windowId = winId,
+                        workspaceWidthDp = workspaceWDp,
+                        workspaceHeightDp = workspaceHDp,
+                        onRequestWindowFocus = {
+                            hostRef?.updateLayout { lp ->
+                                lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                            }
+                            if (floatingHosts.size > 1 && lastRaisedWindowId != winId) {
+                                lastRaisedWindowId = winId
+                                hostRef?.bringToFront()
+                                // Keep taskbar/flyouts stacked above the raised floating window
+                                taskbarHost?.bringToFront()
+                                flyoutHost?.bringToFront()
+                            }
+                        }
+                    )
+                }
+                if (attachedHost != null) {
+                    hostRef = attachedHost
+                    floatingHosts[winId] = attachedHost
+                    lastRaisedWindowId = winId
+                    // Keep active taskbar & flyouts stacked above newly opened floating windows
+                    taskbarHost?.bringToFront()
+                    flyoutHost?.bringToFront()
+                }
+            }
+        }
+
+        // If activeWindowId changed (e.g. via taskbar click) while multiple floating windows are open, raise it
+        val activeId = currentUiState.activeWindowId
+        if (activeId != null && activeId != lastRaisedWindowId && floatingHosts.size > 1) {
+            floatingHosts[activeId]?.let { activeHost ->
+                lastRaisedWindowId = activeId
+                activeHost.bringToFront()
+                taskbarHost?.bringToFront()
+                flyoutHost?.bringToFront()
+            }
+        }
+    }
+
+    private data class RectPx(val x: Int, val y: Int, val w: Int, val h: Int)
+
+    private fun computeFloatingWindowBoundsPx(
+        win: DesktopWindow,
+        workspaceWpx: Int,
+        workspaceHpx: Int,
+        scaledDensity: Float
+    ): RectPx {
+        fun d2p(dpVal: Float): Int = (dpVal * scaledDensity).roundToInt()
+        val compact = (workspaceWpx / scaledDensity) < 600f
+        val snap = if (compact) WindowSnapState.MAXIMIZED else win.snapState
+        return when (snap) {
+            WindowSnapState.MAXIMIZED -> RectPx(0, 0, workspaceWpx, workspaceHpx)
+            WindowSnapState.SNAP_LEFT -> RectPx(0, 0, workspaceWpx / 2, workspaceHpx)
+            WindowSnapState.SNAP_RIGHT -> RectPx(workspaceWpx / 2, 0, workspaceWpx / 2, workspaceHpx)
+            WindowSnapState.SNAP_TOP_LEFT -> RectPx(0, 0, workspaceWpx / 2, workspaceHpx / 2)
+            WindowSnapState.SNAP_TOP_RIGHT -> RectPx(workspaceWpx / 2, 0, workspaceWpx / 2, workspaceHpx / 2)
+            WindowSnapState.SNAP_BOTTOM_LEFT -> RectPx(0, workspaceHpx / 2, workspaceWpx / 2, workspaceHpx / 2)
+            WindowSnapState.SNAP_BOTTOM_RIGHT -> RectPx(workspaceWpx / 2, workspaceHpx / 2, workspaceWpx / 2, workspaceHpx / 2)
+            WindowSnapState.SNAP_LEFT_THIRD -> RectPx(0, 0, workspaceWpx / 3, workspaceHpx)
+            WindowSnapState.SNAP_CENTER_THIRD -> RectPx(workspaceWpx / 3, 0, workspaceWpx / 3, workspaceHpx)
+            WindowSnapState.SNAP_RIGHT_THIRD -> RectPx((workspaceWpx * 2) / 3, 0, workspaceWpx / 3, workspaceHpx)
+            WindowSnapState.NORMAL -> {
+                val minW = d2p(320f).coerceAtMost(workspaceWpx)
+                val minH = d2p(240f).coerceAtMost(workspaceHpx)
+                val w = d2p(win.widthDp).coerceIn(minW, workspaceWpx)
+                val h = d2p(win.heightDp).coerceIn(minH, workspaceHpx)
+                val maxX = (workspaceWpx - d2p(120f)).coerceAtLeast(0)
+                val maxY = (workspaceHpx - d2p(72f)).coerceAtLeast(0)
+                val x = d2p(win.xDp).coerceIn(-(w / 2), maxX)
+                val y = d2p(win.yDp).coerceIn(0, maxY)
+                RectPx(x, y, w, h)
+            }
+        }
+    }
+
+    // --- Layer 5: HDMI TV-Safe Brightness Dimmer Over External Apps ---
+
+    private fun syncDimmerOverlay() {
+        val brightness = currentSettings.brightnessPercent.coerceIn(15, 100)
+        if (!isExternalAppActive || !canRenderOverlay() || brightness >= 100) {
+            removeViewSafe(dimmerView)
+            dimmerView = null
+            return
+        }
+        val alpha = (((100 - brightness) / 100f) * 0.72f).coerceIn(0f, 0.72f)
+        val scrimColor = Color.argb((alpha * 255).toInt(), 0, 0, 0)
+        val existing = dimmerView
+        if (existing == null || !existing.isAttachedToWindow) {
+            dimmerView = null
+            val view = View(windowContext).apply { setBackgroundColor(scrimColor) }
+            val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            if (addNativeViewWithFallback(
+                    view = view,
+                    width = WindowManager.LayoutParams.MATCH_PARENT,
+                    height = WindowManager.LayoutParams.MATCH_PARENT,
+                    flags = flags,
+                    gravity = Gravity.TOP or Gravity.START
+                )
+            ) {
+                dimmerView = view
+            }
+        } else {
+            existing.setBackgroundColor(scrimColor)
+        }
+    }
+
+    // --- Window Type Priority & Attachment Helpers ---
+
+    private fun candidateOverlayTypes(): List<Int> = buildList {
+        // Prefer TYPE_APPLICATION_OVERLAY when Display Over Other Apps is granted because it
+        // supports IME keyboard input, WebViews, DropdownMenus, and AlertDialogs cleanly on Android 11+.
+        if (SystemPermissionsHelper.canDrawOverlays(appContext)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            } else {
+                @Suppress("DEPRECATION")
+                add(WindowManager.LayoutParams.TYPE_PHONE)
+            }
+        }
+        // Fallback to TYPE_ACCESSIBILITY_OVERLAY when hosted inside BansifyAccessibilityService
+        if (useAccessibilityWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+            add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        }
+    }
+
+    private fun buildLayoutParams(
+        width: Int,
+        height: Int,
+        x: Int,
+        y: Int,
+        winType: Int,
+        flags: Int,
+        gravity: Int
+    ): WindowManager.LayoutParams = WindowManager.LayoutParams(
+        width,
+        height,
+        winType,
+        flags,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        this.gravity = gravity
+        this.x = x
+        this.y = y
+        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
+    private fun attachComposeWithFallback(
+        wm: WindowManager,
+        rootContainer: FrameLayout,
+        width: Int,
+        height: Int,
+        x: Int,
+        y: Int,
+        flags: Int,
+        gravity: Int,
+        content: @Composable () -> Unit
+    ): ManagedComposeOverlayWindow? {
+        for (winType in candidateOverlayTypes()) {
+            val host = ManagedComposeOverlayWindow(themedContext, wm, rootContainer)
+            val lp = buildLayoutParams(width, height, x, y, winType, flags, gravity)
+            if (host.attach(lp, content)) {
+                return host
+            }
+        }
+        return null
+    }
+
+    private fun addNativeViewWithFallback(
         view: View,
         width: Int,
         height: Int,
@@ -665,111 +981,29 @@ class GlobalOverlayTaskbarManager(
         gravity: Int
     ): Boolean {
         val wm = windowManager ?: return false
-        val types = buildList {
-            if (useAccessibilityWindowType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-                add(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
-            }
-            if (SystemPermissionsHelper.canDrawOverlays(appContext)) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
-                } else {
-                    @Suppress("DEPRECATION")
-                    add(WindowManager.LayoutParams.TYPE_PHONE)
-                }
-            }
-        }
-
-        for (winType in types) {
-            val params = WindowManager.LayoutParams(
-                width,
-                height,
-                winType,
-                flags,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                this.gravity = gravity
-                x = 0
-                y = 0
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-            val added = runCatching {
-                wm.addView(view, params)
+        for (winType in candidateOverlayTypes()) {
+            val lp = buildLayoutParams(width, height, 0, 0, winType, flags, gravity)
+            val ok = runCatching {
+                wm.addView(view, lp)
                 true
             }.onFailure { err ->
-                Log.w(TAG, "addView failed for type=$winType: ${err.message}")
+                Log.w(TAG, "Native addView failed (type=$winType): ${err.message}")
             }.getOrDefault(false)
-            if (added) return true
+            if (ok) return true
         }
         return false
     }
 
-    private fun createOverlayBadgeButton(
-        label: String,
-        accentColor: Int,
-        symbol: String,
-        onClick: () -> Unit
-    ): View {
-        val btn = LinearLayout(windowContext).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = createRoundedBg(Color.parseColor("#24FFFFFF"))
-            setPadding(dp(8), dp(5), dp(9), dp(5))
-            setOnClickListener { onClick() }
-        }
-        val dot = TextView(windowContext).apply {
-            text = symbol
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(accentColor)
-                cornerRadius = dp(6).toFloat()
+    private fun screenDimensionsPx(): Pair<Int, Int> {
+        val wm = windowManager
+        if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = runCatching { wm.currentWindowMetrics.bounds }.getOrNull()
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() to bounds.height()
             }
         }
-        btn.addView(dot, LinearLayout.LayoutParams(dp(22), dp(22)))
-        btn.addView(
-            TextView(windowContext).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                maxLines = 1
-                setPadding(dp(6), 0, 0, 0)
-            }
-        )
-        return btn
-    }
-
-    private fun createRoundedBg(fillColor: Int): GradientDrawable = GradientDrawable().apply {
-        setColor(fillColor)
-        cornerRadius = dp(8).toFloat()
-    }
-
-    private fun launchDesktopAction(extraKey: String) {
-        val intent = Intent(appContext, MainActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            )
-            putExtra(extraKey, true)
-        }
-        runCatching { appContext.startActivity(intent) }
-    }
-
-    private fun launchSystemApp(kind: AppKind) {
-        val intent = Intent(appContext, MainActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            )
-            putExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TYPE, "SYSTEM")
-            putExtra(BansifyAccessibilityService.EXTRA_SHORTCUT_TARGET, kind.name)
-        }
-        runCatching { appContext.startActivity(intent) }
+        val dm = appContext.resources.displayMetrics
+        return dm.widthPixels.coerceAtLeast(800) to dm.heightPixels.coerceAtLeast(480)
     }
 
     private fun removeViewSafe(view: View?) {
@@ -792,13 +1026,12 @@ class GlobalOverlayTaskbarManager(
 
 /**
  * Fallback overlay host used when the user granted "Display Over Other Apps" permission
- * even if BansifyAccessibilityService is temporarily disabled or not yet connected.
+ * even if BansifyAccessibilityService is disabled or not yet connected.
  * Automatically yields to BansifyAccessibilityService the moment it connects so there are
- * never duplicate overlay windows.
+ * never duplicate overlays.
  */
 object FallbackOverlayHost {
     private var manager: GlobalOverlayTaskbarManager? = null
-    private var scope: CoroutineScope? = null
 
     @Synchronized
     fun onLauncherForegroundChanged(context: Context, inForeground: Boolean) {
@@ -828,13 +1061,11 @@ object FallbackOverlayHost {
     fun release() {
         manager?.destroy()
         manager = null
-        scope?.cancel()
-        scope = null
     }
 
     private fun ensureStarted(appCtx: Context) {
         if (manager != null) return
-        val mgr = GlobalOverlayTaskbarManager(
+        manager = GlobalOverlayTaskbarManager(
             windowContext = appCtx,
             useAccessibilityWindowType = false,
             onGoHome = {
@@ -849,14 +1080,5 @@ object FallbackOverlayHost {
                 runCatching { appCtx.startActivity(intent) }
             }
         )
-        manager = mgr
-        val jobScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = jobScope
-        val store = SettingsDataStore(appCtx)
-        jobScope.launch {
-            store.settingsFlow.collect { settings ->
-                mgr.updateSettings(settings)
-            }
-        }
     }
 }

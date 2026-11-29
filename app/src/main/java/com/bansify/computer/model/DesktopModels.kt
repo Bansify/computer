@@ -54,7 +54,8 @@ data class DesktopWindow(
     val webAppAccentHex: Long = 0xFF3898FF,
     val initialPath: String? = null,
     val initialFilePath: String? = null,
-    val desktopUserAgent: Boolean = true
+    val desktopUserAgent: Boolean = true,
+    val showOverExternalApps: Boolean = false
 )
 
 data class VirtualDesktop(
@@ -190,6 +191,7 @@ data class DesktopSettings(
     val nightLight: Boolean = false,
     val brightnessPercent: Int = 100,
     val overlayTaskbarInAppsEnabled: Boolean = true,
+    val overlayAutoHideTaskbar: Boolean = true,
     val overscanPaddingDp: Int = 0,
     val uiScalePercent: Int = 100,
     val screensaverMinutes: Int = 5, // 0 = Off

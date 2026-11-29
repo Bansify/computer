@@ -85,6 +85,7 @@ fun DesktopWindowFrame(
     onDragSnapCommit: () -> Unit,
     onResizeEdges: (dLeftDp: Float, dTopDp: Float, dRightDp: Float, dBottomDp: Float) -> Unit,
     titleBarActions: (@Composable RowScope.() -> Unit)? = null,
+    fillHostContainer: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val density = LocalDensity.current
@@ -225,8 +226,10 @@ fun DesktopWindowFrame(
     val currentOnToggleMaximize by rememberUpdatedState(onToggleMaximize)
     val currentOnResizeEdges by rememberUpdatedState(onResizeEdges)
 
-    Box(
-        modifier = Modifier
+    val hostSizeModifier = if (fillHostContainer) {
+        Modifier.fillMaxSize()
+    } else {
+        Modifier
             .offset {
                 with(density) {
                     IntOffset(renderX.toPx().roundToInt(), renderY.toPx().roundToInt())
@@ -238,6 +241,10 @@ fun DesktopWindowFrame(
                 scaleY = enterScale
                 alpha = enterAlpha
             }
+    }
+
+    Box(
+        modifier = hostSizeModifier
             .shadow(
                 elevation = if (isActive) 28.dp else 10.dp,
                 shape = windowShape,
@@ -271,11 +278,13 @@ fun DesktopWindowFrame(
                     .height(titlebarHeight)
                     .background(titlebarBrush)
                     .onMouseRightClick { showSnapMenu = true }
-                    .pointerInput(window.id) {
+                    .pointerInput(window.id, fillHostContainer) {
+                        var dragAnchorLocal = androidx.compose.ui.geometry.Offset.Zero
                         detectDragGestures(
                             onDragStart = { startOffset ->
                                 currentOnFocus()
                                 isActivelyDragging = true
+                                dragAnchorLocal = startOffset
                                 with(density) {
                                     pointerScreenXDp = currentTargetX.value + startOffset.x.toDp().value
                                     pointerScreenYDp = currentTargetY.value + startOffset.y.toDp().value
@@ -287,12 +296,16 @@ fun DesktopWindowFrame(
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 with(density) {
-                                    val dx = dragAmount.x.toDp().value
-                                    val dy = dragAmount.y.toDp().value
-                                    pointerScreenXDp += dx
-                                    pointerScreenYDp += dy
-                                    currentOnDrag(dx, dy)
-                                    if (!currentCompact) {
+                                    val rawDx = if (fillHostContainer) change.position.x - dragAnchorLocal.x else dragAmount.x
+                                    val rawDy = if (fillHostContainer) change.position.y - dragAnchorLocal.y else dragAmount.y
+                                    val dx = rawDx.toDp().value
+                                    val dy = rawDy.toDp().value
+                                    if (dx != 0f || dy != 0f) {
+                                        pointerScreenXDp += dx
+                                        pointerScreenYDp += dy
+                                        currentOnDrag(dx, dy)
+                                    }
+                                    if (!currentCompact && !fillHostContainer) {
                                         val candidate = detectAeroSnapZone(
                                             px = pointerScreenXDp,
                                             py = pointerScreenYDp,
@@ -305,7 +318,9 @@ fun DesktopWindowFrame(
                             },
                             onDragEnd = {
                                 isActivelyDragging = false
-                                currentOnDragSnapCommit()
+                                if (!fillHostContainer) {
+                                    currentOnDragSnapCommit()
+                                }
                             },
                             onDragCancel = {
                                 isActivelyDragging = false

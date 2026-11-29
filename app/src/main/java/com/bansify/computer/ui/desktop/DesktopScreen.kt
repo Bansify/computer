@@ -172,8 +172,16 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                     .pointerInput(Unit) {
                         awaitPointerEventScope {
                             while (true) {
-                                awaitPointerEvent(PointerEventPass.Initial)
-                                viewModel.registerUserActivity()
+                                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                // Only reset idle timer on deliberate press/move/scroll and NEVER steal wake
+                                // handling from OledAmbientScreensaver (prevents instant wake on Sleep click).
+                                if (!viewModel.uiState.value.isScreensaverActive &&
+                                    (ev.type == androidx.compose.ui.input.pointer.PointerEventType.Press ||
+                                        ev.type == androidx.compose.ui.input.pointer.PointerEventType.Move ||
+                                        ev.type == androidx.compose.ui.input.pointer.PointerEventType.Scroll)
+                                ) {
+                                    viewModel.registerUserActivity()
+                                }
                             }
                         }
                     }
@@ -677,7 +685,7 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                 ) {
                     OledAmbientScreensaver(
                         computerName = settings.computerName,
-                        onWake = { viewModel.registerUserActivity() }
+                        onWake = { viewModel.registerUserActivity(forceWake = true) }
                     )
                 }
 
@@ -721,7 +729,7 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
 }
 
 @Composable
-private fun WindowAppRouter(
+internal fun WindowAppRouter(
     window: DesktopWindow,
     webAppController: WebAppTitleBarController?,
     viewModel: DesktopViewModel,
@@ -869,6 +877,7 @@ private fun WindowAppRouter(
             onSetCustomShortcut = { viewModel.setCustomShortcut(it) },
             onClearCustomShortcut = { viewModel.clearCustomShortcut(it) },
             onToggleOverlayTaskbarInApps = { viewModel.toggleOverlayTaskbarInApps() },
+            onToggleOverlayAutoHideTaskbar = { viewModel.toggleOverlayAutoHideTaskbar() },
             onOpenAccessibilitySettings = { viewModel.openAccessibilitySettings() },
             onOpenOverlaySettings = { viewModel.openOverlayPermissionSettings() },
             onOpenAllFilesSettings = { viewModel.openAllFilesAccessSettings() },

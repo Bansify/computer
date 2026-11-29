@@ -6,7 +6,6 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import com.bansify.computer.model.WindowSnapState
 import com.bansify.computer.service.BansifyAccessibilityService
 import com.bansify.computer.ui.desktop.BansifyDesktopScreen
@@ -14,7 +13,8 @@ import com.bansify.computer.viewmodel.DesktopViewModel
 
 class MainActivity : ComponentActivity() {
 
-    private val desktopViewModel: DesktopViewModel by viewModels()
+    private val desktopViewModel: DesktopViewModel
+        get() = (application as BansifyApplication).sharedDesktopViewModel
     private var metaKeyPressed = false
     private var metaChordUsed = false
 
@@ -93,8 +93,13 @@ class MainActivity : ComponentActivity() {
 
         if (event.action == KeyEvent.ACTION_DOWN) {
             val wasScreensaver = desktopViewModel.uiState.value.isScreensaverActive
+            if (wasScreensaver) {
+                if (desktopViewModel.canWakeScreensaverNow()) {
+                    desktopViewModel.registerUserActivity(forceWake = true)
+                }
+                return true
+            }
             desktopViewModel.registerUserActivity()
-            if (wasScreensaver) return true
 
             if (isMetaKey) {
                 metaKeyPressed = true
