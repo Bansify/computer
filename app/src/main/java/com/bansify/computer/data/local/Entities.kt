@@ -75,8 +75,36 @@ data class StickyNoteEntity(
     @PrimaryKey val id: String,
     val title: String,
     val content: String,
-    val colorHex: Long = 0xFFFDE047,
+    val colorHex: Long = 0xFFFDE68A,
     val xDp: Float = 420f,
     val yDp: Float = 180f,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "deleted_sticky_notes")
+data class DeletedStickyNoteEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val content: String,
+    val colorHex: Long = 0xFFFDE68A,
+    val deletedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "schedule_table_rows")
+data class ScheduleTableRowEntity(
+    @PrimaryKey val id: String,
+    val col1Text: String,
+    val col2Text: String,
+    val tagColorHex: Long = 0xFF3898FF,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "todo_items")
+data class TodoItemEntity(
+    @PrimaryKey val id: String,
+    val text: String,
+    val isDone: Boolean = false,
+    val priority: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
 )

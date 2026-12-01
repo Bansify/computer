@@ -201,18 +201,48 @@ object SystemPermissionsHelper {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
 
+    @Volatile
+    private var observedMaxSystemBrightnessRaw: Int = 255
+
+    private fun readMaxSystemBrightnessRaw(context: Context): Int {
+        val currentRaw = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        }.getOrNull()
+        if (currentRaw != null && currentRaw > observedMaxSystemBrightnessRaw) {
+            observedMaxSystemBrightnessRaw = currentRaw
+        }
+        val resId = context.resources.getIdentifier(
+            "config_screenBrightnessSettingMaximum",
+            "integer",
+            "android"
+        )
+        if (resId != 0) {
+            val configMax = runCatching { context.resources.getInteger(resId) }.getOrNull()
+            if (configMax != null && configMax > observedMaxSystemBrightnessRaw) {
+                observedMaxSystemBrightnessRaw = configMax
+            }
+        }
+        return observedMaxSystemBrightnessRaw.coerceAtLeast(255)
+    }
+
     fun readSystemBrightnessPercent(context: Context): Int? = runCatching {
+        val maxRaw = readMaxSystemBrightnessRaw(context)
         val raw = Settings.System.getInt(
             context.contentResolver,
             Settings.System.SCREEN_BRIGHTNESS
         )
-        ((raw * 100) / 255).coerceIn(10, 100)
+        ((raw * 100) / maxRaw).coerceIn(10, 100)
     }.getOrNull()
 
     fun writeSystemBrightnessPercent(context: Context, percent: Int): Boolean {
         if (!canWriteSystemSettings(context)) return false
-        val clamped = percent.coerceIn(10, 100)
-        val rawValue = ((clamped * 255) / 100).coerceIn(12, 255)
+        val maxRaw = readMaxSystemBrightnessRaw(context)
+        val clamped = percent.coerceIn(15, 100)
+        val rawValue = if (clamped >= 100) {
+            maxRaw
+        } else {
+            ((clamped * maxRaw) / 100).coerceIn(12, maxRaw)
+        }
         return runCatching {
             Settings.System.putInt(
                 context.contentResolver,

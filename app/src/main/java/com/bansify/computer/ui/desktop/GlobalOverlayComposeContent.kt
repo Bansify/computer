@@ -161,6 +161,7 @@ fun OverlayFlyoutContent(
         val pinnedAndroidApps by viewModel.pinnedAndroidApps.collectAsStateWithLifecycle()
         val clipboardHistory by viewModel.clipboardHistory.collectAsStateWithLifecycle()
         val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+        val liveBrightnessPercent by viewModel.liveBrightnessPercent.collectAsStateWithLifecycle()
 
         BoxWithConstraints(
             modifier = Modifier
@@ -245,7 +246,9 @@ fun OverlayFlyoutContent(
                         onToggleDesktopWidgets = { viewModel.toggleShowDesktopWidgets() },
                         onToggleAdBlocker = { viewModel.toggleAdBlocker() },
                         onSetVolume = { viewModel.setVolumePercent(it) },
-                        onSetBrightness = { viewModel.setBrightnessPercent(it) },
+                        onSetBrightness = { viewModel.setBrightnessPercent(it, commitNow = false) },
+                        onCommitBrightness = { viewModel.setBrightnessPercent(it, commitNow = true) },
+                        brightnessPercent = liveBrightnessPercent,
                         onOpenWriteSettings = {
                             onDismiss()
                             viewModel.openWriteSettingsPermission()

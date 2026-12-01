@@ -266,6 +266,7 @@ class GlobalOverlayTaskbarManager(
     private var flyoutHost: ManagedComposeOverlayWindow? = null
     private val floatingHosts = LinkedHashMap<String, ManagedComposeOverlayWindow>()
     private var dimmerView: View? = null
+    private var dimmerAttached = false
 
     private var isExternalAppActive = false
     private var isTaskbarExpanded = false
@@ -391,6 +392,7 @@ class GlobalOverlayTaskbarManager(
             tearDownAllInteractiveOverlaysLocked()
             removeViewSafe(dimmerView)
             dimmerView = null
+            dimmerAttached = false
             isExternalAppActive = false
             isTaskbarExpanded = false
             isMouseOverTaskbar = false
@@ -961,32 +963,41 @@ class GlobalOverlayTaskbarManager(
     private fun syncDimmerOverlay() {
         val brightness = currentSettings.brightnessPercent.coerceIn(15, 100)
         if (!isExternalAppActive || !canRenderOverlay() || brightness >= 100) {
-            removeViewSafe(dimmerView)
-            dimmerView = null
+            if (dimmerView != null) {
+                removeViewSafe(dimmerView)
+                dimmerView = null
+            }
+            dimmerAttached = false
             return
         }
-        val alpha = (((100 - brightness) / 100f) * 0.72f).coerceIn(0f, 0.72f)
+        val alpha = (((100 - brightness) / 85f) * 0.76f).coerceIn(0f, 0.76f)
         val scrimColor = Color.argb((alpha * 255).toInt(), 0, 0, 0)
         val existing = dimmerView
-        if (existing == null || !existing.isAttachedToWindow) {
-            dimmerView = null
-            val view = View(windowContext).apply { setBackgroundColor(scrimColor) }
-            val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-            if (addNativeViewWithFallback(
-                    view = view,
-                    width = WindowManager.LayoutParams.MATCH_PARENT,
-                    height = WindowManager.LayoutParams.MATCH_PARENT,
-                    flags = flags,
-                    gravity = Gravity.TOP or Gravity.START
-                )
-            ) {
-                dimmerView = view
-            }
-        } else {
+        if (existing != null && dimmerAttached) {
+            // Update scrim color in-place with zero WindowManager add/remove churn or orphan stacking
             existing.setBackgroundColor(scrimColor)
+            return
+        }
+        if (existing != null) {
+            removeViewSafe(existing)
+            dimmerView = null
+            dimmerAttached = false
+        }
+        val view = View(windowContext).apply { setBackgroundColor(scrimColor) }
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (addNativeViewWithFallback(
+                view = view,
+                width = WindowManager.LayoutParams.MATCH_PARENT,
+                height = WindowManager.LayoutParams.MATCH_PARENT,
+                flags = flags,
+                gravity = Gravity.TOP or Gravity.START
+            )
+        ) {
+            dimmerView = view
+            dimmerAttached = true
         }
     }
 

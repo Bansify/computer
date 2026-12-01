@@ -122,9 +122,63 @@ interface StickyNoteDao {
     @Query("SELECT * FROM sticky_notes ORDER BY updatedAt DESC")
     fun getAllNotes(): Flow<List<StickyNoteEntity>>
 
+    @Query("SELECT * FROM sticky_notes WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): StickyNoteEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(note: StickyNoteEntity)
 
     @Query("DELETE FROM sticky_notes WHERE id = :id")
     suspend fun deleteById(id: String)
+}
+
+@Dao
+interface DeletedStickyNoteDao {
+    @Query("SELECT * FROM deleted_sticky_notes ORDER BY deletedAt DESC LIMIT 10")
+    fun getDeletedNotes(): Flow<List<DeletedStickyNoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(note: DeletedStickyNoteEntity)
+
+    @Query("DELETE FROM deleted_sticky_notes WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM deleted_sticky_notes WHERE id NOT IN (SELECT id FROM deleted_sticky_notes ORDER BY deletedAt DESC LIMIT :limit)")
+    suspend fun trimToMax(limit: Int = 10)
+
+    @Query("DELETE FROM deleted_sticky_notes")
+    suspend fun clearAll()
+}
+
+@Dao
+interface ScheduleTableRowDao {
+    @Query("SELECT * FROM schedule_table_rows ORDER BY sortOrder ASC, createdAt ASC")
+    fun getAllRows(): Flow<List<ScheduleTableRowEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: ScheduleTableRowEntity)
+
+    @Query("DELETE FROM schedule_table_rows WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM schedule_table_rows")
+    suspend fun clearAll()
+}
+
+@Dao
+interface TodoItemDao {
+    @Query("SELECT * FROM todo_items ORDER BY isDone ASC, createdAt DESC")
+    fun getAllTodos(): Flow<List<TodoItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: TodoItemEntity)
+
+    @Query("UPDATE todo_items SET isDone = :isDone WHERE id = :id")
+    suspend fun setDone(id: String, isDone: Boolean)
+
+    @Query("DELETE FROM todo_items WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM todo_items WHERE isDone = 1")
+    suspend fun clearCompleted()
 }

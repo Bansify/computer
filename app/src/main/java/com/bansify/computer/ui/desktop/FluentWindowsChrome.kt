@@ -555,6 +555,10 @@ enum class UiSoundKind { STARTUP, NOTIFY, SNAP, ERROR }
 
 object WindowsSoundEngine {
     private val scope = CoroutineScope(Dispatchers.Default)
+    @Volatile
+    private var alarmRingJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var activeRingtone: android.media.Ringtone? = null
 
     fun play(kind: UiSoundKind) {
         scope.launch {
@@ -586,5 +590,61 @@ object WindowsSoundEngine {
                 }
             }
         }
+    }
+
+    fun startAlarmRing(context: android.content.Context) {
+        stopAlarmRing()
+        val appCtx = context.applicationContext
+        alarmRingJob = scope.launch {
+            val ringtoneStarted = runCatching {
+                val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+                    ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                    ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+                val rt = uri?.let { android.media.RingtoneManager.getRingtone(appCtx, it) }
+                if (rt != null) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        rt.isLooping = true
+                    }
+                    activeRingtone = rt
+                    rt.play()
+                    true
+                } else false
+            }.getOrDefault(false)
+
+            // Always run a clean synthesized chime fallback (essential on AOSP Android TV boxes without alarm ringtones)
+            val endTime = System.currentTimeMillis() + 60_000L
+            while (System.currentTimeMillis() < endTime) {
+                if (ringtoneStarted) {
+                    val rt = activeRingtone
+                    if (rt != null && !rt.isPlaying) {
+                        runCatching { rt.play() }
+                    }
+                    delay(1200L)
+                } else {
+                    runCatching {
+                        val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 88)
+                        try {
+                            tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 280)
+                            delay(340L)
+                            tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 280)
+                            delay(340L)
+                            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 260)
+                        } finally {
+                            delay(300L)
+                            tg.release()
+                        }
+                    }
+                    delay(900L)
+                }
+            }
+            stopAlarmRing()
+        }
+    }
+
+    fun stopAlarmRing() {
+        alarmRingJob?.cancel()
+        alarmRingJob = null
+        runCatching { activeRingtone?.stop() }
+        activeRingtone = null
     }
 }

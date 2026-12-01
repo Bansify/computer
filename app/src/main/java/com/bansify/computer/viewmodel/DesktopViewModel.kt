@@ -17,12 +17,15 @@ import com.bansify.computer.data.local.BansifyDatabase
 import com.bansify.computer.data.local.BookmarkEntity
 import com.bansify.computer.data.local.BrowserHistoryEntity
 import com.bansify.computer.data.local.ClipboardEntryEntity
+import com.bansify.computer.data.local.DeletedStickyNoteEntity
 import com.bansify.computer.data.local.DesktopIconPositionEntity
 import com.bansify.computer.data.local.DownloadRecordEntity
 import com.bansify.computer.data.local.InstalledWebAppEntity
 import com.bansify.computer.data.local.PinnedAndroidAppEntity
+import com.bansify.computer.data.local.ScheduleTableRowEntity
 import com.bansify.computer.data.local.SettingsDataStore
 import com.bansify.computer.data.local.StickyNoteEntity
+import com.bansify.computer.data.local.TodoItemEntity
 import com.bansify.computer.data.repository.AndroidAppsProvider
 import com.bansify.computer.data.repository.BansifyRepository
 import com.bansify.computer.data.repository.FileSystemManager
@@ -92,6 +95,8 @@ data class DesktopUiState(
     ),
     val toastBanner: String? = null,
     val pendingBrowserUrl: String? = null,
+    val ringingAlarmTitle: String? = null,
+    val ringingAlarmTime: String? = null,
     val ramHistory: List<Float> = listOf(0.32f, 0.35f, 0.34f, 0.36f, 0.35f, 0.38f)
 )
 
@@ -176,19 +181,42 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         initialValue = emptyList()
     )
 
+    val deletedStickyNotes: StateFlow<List<DeletedStickyNoteEntity>> = repository.deletedStickyNotes.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val scheduleRows: StateFlow<List<ScheduleTableRowEntity>> = repository.scheduleRows.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val todoItems: StateFlow<List<TodoItemEntity>> = repository.todoItems.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     private val _androidApps = MutableStateFlow<List<InstalledAndroidApp>>(emptyList())
     val androidApps: StateFlow<List<InstalledAndroidApp>> = _androidApps.asStateFlow()
 
     private val _telemetry = MutableStateFlow(SystemTelemetry())
     val telemetry: StateFlow<SystemTelemetry> = _telemetry.asStateFlow()
 
+    private val _liveBrightnessPercent = MutableStateFlow(100)
+    val liveBrightnessPercent: StateFlow<Int> = _liveBrightnessPercent.asStateFlow()
+
     private var nextZIndex = 10
     private var nextDesktopId = 3
     private var lastActivityTimestamp = System.currentTimeMillis()
     @Volatile
     private var screensaverActivatedAtMs: Long = 0L
+    private var lastAlarmFiredKey: String = ""
     private var hasLaunchedStartup = false
     private var volumeOsdJob: kotlinx.coroutines.Job? = null
+    private var brightnessSaveJob: kotlinx.coroutines.Job? = null
     private val isForegroundFlow = MutableStateFlow(true)
     private val isOverlayUiActiveFlow = MutableStateFlow(false)
     @Volatile
@@ -200,11 +228,14 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         refreshAndroidApps()
         startTelemetryPolling()
         startScreensaverWatcher()
+        startAlarmWatcher()
         launchStartupAppsOnce()
         runCatching { clipboardManager?.addPrimaryClipChangedListener(clipboardListener) }
         viewModelScope.launch {
             runCatching {
                 val s = settingsStore.settingsFlow.first()
+                _liveBrightnessPercent.value = s.brightnessPercent.coerceIn(15, 100)
+                _telemetry.update { it.copy(brightnessPercent = s.brightnessPercent.coerceIn(15, 100)) }
                 if (s.soundEffectsEnabled) {
                     com.bansify.computer.ui.desktop.WindowsSoundEngine.play(com.bansify.computer.ui.desktop.UiSoundKind.STARTUP)
                 }
@@ -219,6 +250,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         runCatching { clipboardManager?.removePrimaryClipChangedListener(clipboardListener) }
+        com.bansify.computer.ui.desktop.WindowsSoundEngine.stopAlarmRing()
         super.onCleared()
     }
 
@@ -372,6 +404,34 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * Reliable ViewModel-scoped alarm watcher that checks every second regardless of whether
+     * desktop widgets are visible, and triggers a real audible looping alarm + ringing modal.
+     */
+    private fun startAlarmWatcher() {
+        viewModelScope.launch {
+            val fmt24 = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
+            val fmtDateKey = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+            val fmt12 = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault())
+            while (isActive) {
+                val cur = settings.value
+                if (cur.desktopAlarmEnabled && cur.desktopAlarmTime.isNotBlank()) {
+                    val now = java.util.Date()
+                    val now24 = fmt24.format(now)
+                    val minuteKey = fmtDateKey.format(now)
+                    if (now24 == cur.desktopAlarmTime.trim() && lastAlarmFiredKey != minuteKey) {
+                        lastAlarmFiredKey = minuteKey
+                        triggerDesktopAlarmAlert(
+                            label = cur.desktopAlarmLabel,
+                            timeText = fmt12.format(now)
+                        )
+                    }
+                }
+                delay(1000L)
+            }
+        }
+    }
+
     private fun launchStartupAppsOnce() {
         if (hasLaunchedStartup) return
         hasLaunchedStartup = true
@@ -501,7 +561,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             isBluetoothEnabled = btInfo.isEnabled,
             connectedBluetoothCount = btInfo.pairedDevices.count { it.isConnected },
             volumePercent = volPct,
-            brightnessPercent = settings.value.brightnessPercent
+            brightnessPercent = _liveBrightnessPercent.value
         )
     }
 
@@ -1314,17 +1374,20 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Floating Sticky Notes ---
+    // --- Floating Sticky Notes (Max 10 Active + Max 10 Deleted Restore History) ---
 
     fun addStickyNote() {
         viewModelScope.launch {
-            val palette = listOf(0xFFFDE047, 0xFF67E8F9, 0xFFFDA4AF, 0xFF86EFAC)
             val count = stickyNotes.value.size
+            if (count >= MAX_STICKY_NOTES) {
+                showToast("Maximum $MAX_STICKY_NOTES sticky notes reached")
+                return@launch
+            }
             val note = StickyNoteEntity(
                 id = "note_${UUID.randomUUID().toString().take(8)}",
                 title = "Sticky Note ${count + 1}",
                 content = "",
-                colorHex = palette[count % palette.size],
+                colorHex = STICKY_NOTE_DEFAULT_PALETTE[count % STICKY_NOTE_DEFAULT_PALETTE.size],
                 xDp = 340f + (count % 4) * 32f,
                 yDp = 96f + (count % 4) * 28f
             )
@@ -1332,7 +1395,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             if (!settings.value.showDesktopWidgets) {
                 updateSettings { it.copy(showDesktopWidgets = true) }
             }
-            showToast("Sticky Note added to Desktop")
+            showToast("Sticky Note added (${count + 1}/$MAX_STICKY_NOTES)")
         }
     }
 
@@ -1343,7 +1406,108 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteStickyNote(id: String) {
-        viewModelScope.launch { repository.deleteStickyNote(id) }
+        viewModelScope.launch {
+            val moved = repository.moveStickyNoteToTrash(id, maxHistory = MAX_DELETED_STICKY_NOTES)
+            if (moved) {
+                showToast("Note moved to Trash (restore anytime)")
+            }
+        }
+    }
+
+    fun restoreDeletedStickyNote(deleted: DeletedStickyNoteEntity) {
+        viewModelScope.launch {
+            if (stickyNotes.value.size >= MAX_STICKY_NOTES) {
+                showToast("Maximum $MAX_STICKY_NOTES active notes reached — delete one first")
+                return@launch
+            }
+            repository.restoreDeletedStickyNote(deleted)
+            showToast("Sticky note restored")
+        }
+    }
+
+    fun permanentlyDeleteTrashedNote(id: String) {
+        viewModelScope.launch {
+            repository.permanentlyDeleteTrashedNote(id)
+        }
+    }
+
+    fun clearDeletedStickyNotes() {
+        viewModelScope.launch {
+            repository.clearDeletedStickyNotes()
+            showToast("Deleted notes history cleared")
+        }
+    }
+
+    // --- Student Schedule / Exam Table CRUD ---
+
+    fun addScheduleRow(col1Text: String, col2Text: String, tagColorHex: Long = 0xFF3898FF) {
+        val c1 = col1Text.trim()
+        val c2 = col2Text.trim()
+        if (c1.isBlank() && c2.isBlank()) return
+        viewModelScope.launch {
+            val nextOrder = (scheduleRows.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            repository.upsertScheduleRow(
+                ScheduleTableRowEntity(
+                    id = "sched_${UUID.randomUUID().toString().take(8)}",
+                    col1Text = c1.ifBlank { "—" },
+                    col2Text = c2.ifBlank { "—" },
+                    tagColorHex = tagColorHex,
+                    sortOrder = nextOrder
+                )
+            )
+            if (!settings.value.showDesktopTable) {
+                updateSettings { it.copy(showDesktopTable = true, showDesktopWidgets = true) }
+            }
+        }
+    }
+
+    fun updateScheduleRow(row: ScheduleTableRowEntity) {
+        viewModelScope.launch { repository.upsertScheduleRow(row) }
+    }
+
+    fun deleteScheduleRow(id: String) {
+        viewModelScope.launch { repository.deleteScheduleRow(id) }
+    }
+
+    fun clearScheduleRows() {
+        viewModelScope.launch {
+            repository.clearScheduleRows()
+            showToast("Schedule table cleared")
+        }
+    }
+
+    // --- Desktop To-Do List CRUD ---
+
+    fun addTodoItem(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            repository.upsertTodoItem(
+                TodoItemEntity(
+                    id = "todo_${UUID.randomUUID().toString().take(8)}",
+                    text = trimmed.take(240),
+                    isDone = false
+                )
+            )
+            if (!settings.value.showDesktopTodo) {
+                updateSettings { it.copy(showDesktopTodo = true, showDesktopWidgets = true) }
+            }
+        }
+    }
+
+    fun toggleTodoItem(id: String, isDone: Boolean) {
+        viewModelScope.launch { repository.setTodoItemDone(id, isDone) }
+    }
+
+    fun deleteTodoItem(id: String) {
+        viewModelScope.launch { repository.deleteTodoItem(id) }
+    }
+
+    fun clearCompletedTodos() {
+        viewModelScope.launch {
+            repository.clearCompletedTodos()
+            showToast("Completed tasks cleared")
+        }
     }
 
     // --- Browser Downloads Manager (Real Download -> C:\Downloads) ---
@@ -1561,7 +1725,30 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         updateSettings { cur -> cur.copy(hiddenDesktopIconIds = emptySet()) }
         showToast("Restored all hidden desktop icons")
     }
+    fun toggleShowDesktopTable() = updateSettings { it.copy(showDesktopTable = !it.showDesktopTable) }
+    fun toggleShowDesktopTodo() = updateSettings { it.copy(showDesktopTodo = !it.showDesktopTodo) }
+    fun updateDesktopTableMeta(title: String, col1Header: String, col2Header: String) = updateSettings {
+        it.copy(
+            desktopTableTitle = title.trim().ifBlank { "Exam & Study Schedule" },
+            desktopTableCol1Header = col1Header.trim().ifBlank { "Date" },
+            desktopTableCol2Header = col2Header.trim().ifBlank { "Exam / Subject" }
+        )
+    }
+    fun setDesktopTableWidthDp(dp: Int) = updateSettings {
+        it.copy(desktopTableWidthDp = dp.coerceIn(220, 520))
+    }
+    fun setDesktopTableHeightDp(dp: Int) = updateSettings {
+        it.copy(desktopTableHeightDp = dp.coerceIn(140, 460))
+    }
+    fun setDesktopTableCol1WeightPercent(percent: Int) = updateSettings {
+        it.copy(desktopTableCol1WeightPercent = percent.coerceIn(25, 55))
+    }
+    fun setDesktopTodoHeightDp(dp: Int) = updateSettings {
+        it.copy(desktopTodoHeightDp = dp.coerceIn(140, 420))
+    }
+
     fun setDesktopAlarm(time24h: String, label: String, enabled: Boolean = true) {
+        lastAlarmFiredKey = ""
         updateSettings {
             it.copy(
                 desktopAlarmTime = time24h.trim(),
@@ -1577,21 +1764,55 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         val cur = settings.value
         if (cur.desktopAlarmTime.isBlank()) return
         val next = !cur.desktopAlarmEnabled
+        if (next) lastAlarmFiredKey = ""
         updateSettings { it.copy(desktopAlarmEnabled = next) }
         showToast(if (next) "Alarm ON (${cur.desktopAlarmTime})" else "Alarm paused")
     }
     fun clearDesktopAlarm() {
+        dismissRingingAlarm()
+        lastAlarmFiredKey = ""
         updateSettings { it.copy(desktopAlarmTime = "", desktopAlarmEnabled = false) }
         showToast("Desktop alarm cleared")
     }
     fun triggerDesktopAlarmAlert(label: String, timeText: String) {
-        playUiSound(com.bansify.computer.ui.desktop.UiSoundKind.NOTIFY)
+        com.bansify.computer.ui.desktop.WindowsSoundEngine.startAlarmRing(getApplication())
+        _uiState.update {
+            it.copy(
+                isScreensaverActive = false,
+                ringingAlarmTitle = label.ifBlank { "Desktop Alarm" },
+                ringingAlarmTime = timeText
+            )
+        }
         pushNotification(
             title = "Alarm • $timeText",
             message = label.ifBlank { "Desktop Alarm" },
             source = "Bansify Clock"
         )
         showToast("Alarm: ${label.ifBlank { timeText }}")
+    }
+    fun dismissRingingAlarm() {
+        com.bansify.computer.ui.desktop.WindowsSoundEngine.stopAlarmRing()
+        _uiState.update { it.copy(ringingAlarmTitle = null, ringingAlarmTime = null) }
+    }
+    fun snoozeRingingAlarm(minutes: Int = 5) {
+        com.bansify.computer.ui.desktop.WindowsSoundEngine.stopAlarmRing()
+        val label = _uiState.value.ringingAlarmTitle ?: settings.value.desktopAlarmLabel
+        val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, minutes) }
+        val snoozed24 = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(cal.time)
+        lastAlarmFiredKey = ""
+        _uiState.update { it.copy(ringingAlarmTitle = null, ringingAlarmTime = null) }
+        updateSettings {
+            it.copy(
+                desktopAlarmTime = snoozed24,
+                desktopAlarmLabel = label.ifBlank { "Desktop Alarm" },
+                desktopAlarmEnabled = true
+            )
+        }
+        showToast("Alarm snoozed to $snoozed24 (+${minutes}m)")
+    }
+    fun testDesktopAlarm(label: String = settings.value.desktopAlarmLabel) {
+        val now12 = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())
+        triggerDesktopAlarmAlert(label.ifBlank { "Test Alarm" }, now12)
     }
     fun toggleNightLight() = updateSettings { it.copy(nightLight = !it.nightLight) }
     fun setOverscanPadding(dp: Int) = updateSettings { it.copy(overscanPaddingDp = dp.coerceIn(0, 48)) }
@@ -1696,13 +1917,21 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun setBrightnessPercent(percent: Int) {
+    fun setBrightnessPercent(percent: Int, commitNow: Boolean = false) {
         val clamped = percent.coerceIn(15, 100)
-        val ctx = getApplication<Application>()
-        com.bansify.computer.service.SystemPermissionsHelper.writeSystemBrightnessPercent(ctx, clamped)
-        BansifyAccessibilityService.updateOverlayBrightness(clamped)
+        _liveBrightnessPercent.value = clamped
         _telemetry.update { it.copy(brightnessPercent = clamped) }
-        updateSettings { it.copy(brightnessPercent = clamped) }
+        BansifyAccessibilityService.updateOverlayBrightness(clamped)
+
+        brightnessSaveJob?.cancel()
+        brightnessSaveJob = viewModelScope.launch {
+            if (!commitNow) {
+                delay(180L)
+            }
+            val ctx = getApplication<Application>()
+            com.bansify.computer.service.SystemPermissionsHelper.writeSystemBrightnessPercent(ctx, clamped)
+            settingsStore.updateSettings { it.copy(brightnessPercent = clamped) }
+        }
     }
 
     fun toggleOverlayTaskbarInApps() {
@@ -1801,5 +2030,22 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                 if (state.toastBanner == message) state.copy(toastBanner = null) else state
             }
         }
+    }
+
+    companion object {
+        const val MAX_STICKY_NOTES = 10
+        const val MAX_DELETED_STICKY_NOTES = 10
+        val STICKY_NOTE_DEFAULT_PALETTE = listOf(
+            0xFFFDE68AL, // Warm Butter Yellow
+            0xFF86EFACL, // Mint Leaf
+            0xFF7DD3FCL, // Sky Cyan
+            0xFFFDA4AFL, // Soft Rose
+            0xFFD8B4FEL, // Lavender Mist
+            0xFFFDBA74L, // Peach Coral
+            0xFFF5F5F4L, // Cream Ivory
+            0xFF1E3A5FL, // Deep Ocean
+            0xFF14532DL, // Forest Pine
+            0xFF27272AL  // Charcoal Slate
+        )
     }
 }

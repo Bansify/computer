@@ -86,18 +86,24 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
     val pinnedAndroidApps by viewModel.pinnedAndroidApps.collectAsStateWithLifecycle()
     val clipboardHistory by viewModel.clipboardHistory.collectAsStateWithLifecycle()
     val stickyNotes by viewModel.stickyNotes.collectAsStateWithLifecycle()
+    val deletedStickyNotes by viewModel.deletedStickyNotes.collectAsStateWithLifecycle()
+    val scheduleRows by viewModel.scheduleRows.collectAsStateWithLifecycle()
+    val todoItems by viewModel.todoItems.collectAsStateWithLifecycle()
+    val liveBrightnessPercent by viewModel.liveBrightnessPercent.collectAsStateWithLifecycle()
     val androidApps by viewModel.androidApps.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val lastExternalAppLabel by com.bansify.computer.service.LastAppTracker.lastExternalLabel.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     val activityContext = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(settings.brightnessPercent) {
+    LaunchedEffect(Unit) {
         val act = activityContext as? android.app.Activity ?: return@LaunchedEffect
         runCatching {
             val lp = act.window.attributes
-            lp.screenBrightness = (settings.brightnessPercent.coerceIn(15, 100) / 100f)
-            act.window.attributes = lp
+            if (lp.screenBrightness != android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                act.window.attributes = lp
+            }
         }
     }
 
@@ -273,25 +279,41 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                             onDesktopBlankTap = { viewModel.closeAllFlyouts() }
                         )
 
-                        // Floating Desktop Widgets (Detailed Clock/Alarm, Telemetry/Presets & Auto-Arranged Sticky Notes)
+                        // Floating Desktop Widgets (Left Study Table + To-Do Column & Right Clock/Alarm/System/Sticky Notes)
                         if (settings.showDesktopWidgets) {
                             DesktopWidgetsLayer(
                                 telemetry = telemetry,
                                 stickyNotes = stickyNotes,
+                                deletedStickyNotes = deletedStickyNotes,
+                                scheduleRows = scheduleRows,
+                                todoItems = todoItems,
+                                settings = settings,
                                 workspaceWidthDp = workspaceW,
                                 workspaceHeightDp = workspaceH,
-                                widgetScalePercent = settings.widgetScalePercent,
-                                alarmTime = settings.desktopAlarmTime,
-                                alarmLabel = settings.desktopAlarmLabel,
-                                alarmEnabled = settings.desktopAlarmEnabled,
                                 onSetAlarm = { t, l, e -> viewModel.setDesktopAlarm(t, l, e) },
                                 onToggleAlarm = { viewModel.toggleDesktopAlarm() },
                                 onClearAlarm = { viewModel.clearDesktopAlarm() },
-                                onTriggerAlarm = { l, t -> viewModel.triggerDesktopAlarmAlert(l, t) },
+                                onTestAlarm = { lbl -> viewModel.testDesktopAlarm(lbl) },
                                 onAddStickyNote = { viewModel.addStickyNote() },
                                 onUpdateStickyNote = { viewModel.updateStickyNote(it) },
                                 onDeleteStickyNote = { viewModel.deleteStickyNote(it) },
-                                onApplyPreset = { viewModel.applyWorkspacePreset(it) }
+                                onRestoreDeletedStickyNote = { viewModel.restoreDeletedStickyNote(it) },
+                                onPermanentlyDeleteTrashedNote = { viewModel.permanentlyDeleteTrashedNote(it) },
+                                onClearDeletedStickyNotes = { viewModel.clearDeletedStickyNotes() },
+                                onAddScheduleRow = { c1, c2, colorHex -> viewModel.addScheduleRow(c1, c2, colorHex) },
+                                onUpdateScheduleRow = { viewModel.updateScheduleRow(it) },
+                                onDeleteScheduleRow = { viewModel.deleteScheduleRow(it) },
+                                onClearScheduleRows = { viewModel.clearScheduleRows() },
+                                onUpdateTableMeta = { t, c1, c2 -> viewModel.updateDesktopTableMeta(t, c1, c2) },
+                                onSetTableWidthDp = { viewModel.setDesktopTableWidthDp(it) },
+                                onSetTableHeightDp = { viewModel.setDesktopTableHeightDp(it) },
+                                onSetTableCol1WeightPercent = { viewModel.setDesktopTableCol1WeightPercent(it) },
+                                onToggleShowTable = { viewModel.toggleShowDesktopTable() },
+                                onAddTodoItem = { viewModel.addTodoItem(it) },
+                                onToggleTodoItem = { id, done -> viewModel.toggleTodoItem(id, done) },
+                                onDeleteTodoItem = { viewModel.deleteTodoItem(it) },
+                                onClearCompletedTodos = { viewModel.clearCompletedTodos() },
+                                onToggleShowTodo = { viewModel.toggleShowDesktopTodo() }
                             )
                         }
 
@@ -434,7 +456,9 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                                 onToggleDesktopWidgets = { viewModel.toggleShowDesktopWidgets() },
                                 onToggleAdBlocker = { viewModel.toggleAdBlocker() },
                                 onSetVolume = { viewModel.setVolumePercent(it) },
-                                onSetBrightness = { viewModel.setBrightnessPercent(it) },
+                                onSetBrightness = { viewModel.setBrightnessPercent(it, commitNow = false) },
+                                onCommitBrightness = { viewModel.setBrightnessPercent(it, commitNow = true) },
+                                brightnessPercent = liveBrightnessPercent,
                                 onOpenWriteSettings = { viewModel.openWriteSettingsPermission() },
                                 onOpenSettings = { viewModel.openApp(AppKind.SETTINGS) },
                                 onOpenAndroidSettings = { viewModel.androidAppsProvider.openAndroidSystemSettings() },
@@ -667,13 +691,24 @@ fun BansifyDesktopScreen(viewModel: DesktopViewModel) {
                     )
                 }
 
-                // 3b. HDMI TV-Safe Launcher Brightness Dimmer Filter (non-blocking)
-                if (settings.brightnessPercent < 100) {
-                    val dimAlpha = (((100 - settings.brightnessPercent) / 100f) * 0.72f).coerceIn(0f, 0.72f)
+                // 3b. Single Smooth HDMI TV-Safe Launcher Brightness Dimmer (100% = zero dimming, full native brightness)
+                if (liveBrightnessPercent < 100) {
+                    val dimAlpha = (((100 - liveBrightnessPercent) / 85f) * 0.76f).coerceIn(0f, 0.76f)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = dimAlpha))
+                    )
+                }
+
+                // 3c. Working Desktop Alarm Ringing Modal Overlay
+                val ringingTitle = uiState.ringingAlarmTitle
+                if (ringingTitle != null) {
+                    RingingAlarmOverlay(
+                        alarmTitle = ringingTitle,
+                        alarmTime = uiState.ringingAlarmTime ?: settings.desktopAlarmTime,
+                        onSnooze = { viewModel.snoozeRingingAlarm(5) },
+                        onDismiss = { viewModel.dismissRingingAlarm() }
                     )
                 }
 
@@ -854,6 +889,13 @@ internal fun WindowAppRouter(
             onSetDesktopGridSpacingDp = { viewModel.setDesktopGridSpacingDp(it) },
             onSetTaskbarHeightDp = { viewModel.setTaskbarHeightDp(it) },
             onSetWidgetScalePercent = { viewModel.setWidgetScalePercent(it) },
+            onToggleShowDesktopTable = { viewModel.toggleShowDesktopTable() },
+            onToggleShowDesktopTodo = { viewModel.toggleShowDesktopTodo() },
+            onUpdateDesktopTableMeta = { t, c1, c2 -> viewModel.updateDesktopTableMeta(t, c1, c2) },
+            onSetDesktopTableWidthDp = { viewModel.setDesktopTableWidthDp(it) },
+            onSetDesktopTableHeightDp = { viewModel.setDesktopTableHeightDp(it) },
+            onSetDesktopTableCol1WeightPercent = { viewModel.setDesktopTableCol1WeightPercent(it) },
+            onSetDesktopTodoHeightDp = { viewModel.setDesktopTodoHeightDp(it) },
             onToggleAlignIconsToGrid = { viewModel.toggleAlignIconsToGrid() },
             onToggleLockDesktopIcons = { viewModel.toggleLockDesktopIcons() },
             onRestoreHiddenIcons = { viewModel.restoreHiddenDesktopIcons() },

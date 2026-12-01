@@ -149,6 +149,13 @@ fun SettingsApp(
     onSetDesktopGridSpacingDp: (Int) -> Unit,
     onSetTaskbarHeightDp: (Int) -> Unit,
     onSetWidgetScalePercent: (Int) -> Unit,
+    onToggleShowDesktopTable: () -> Unit,
+    onToggleShowDesktopTodo: () -> Unit,
+    onUpdateDesktopTableMeta: (String, String, String) -> Unit,
+    onSetDesktopTableWidthDp: (Int) -> Unit,
+    onSetDesktopTableHeightDp: (Int) -> Unit,
+    onSetDesktopTableCol1WeightPercent: (Int) -> Unit,
+    onSetDesktopTodoHeightDp: (Int) -> Unit,
     onToggleAlignIconsToGrid: () -> Unit,
     onToggleLockDesktopIcons: () -> Unit,
     onRestoreHiddenIcons: () -> Unit,
@@ -576,6 +583,138 @@ fun SettingsApp(
                                     valueRange = 80f..130f,
                                     steps = 9,
                                     modifier = Modifier.fillMaxWidth().testTag("settings_widget_scale_slider")
+                                )
+                            }
+                        }
+                    }
+
+                    // Schedule / Exam Table & To-Do Widget Customization Card (Left-of-Clock Column)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        var titleDraft by remember(settings.desktopTableTitle) { mutableStateOf(settings.desktopTableTitle) }
+                        var col1Draft by remember(settings.desktopTableCol1Header) { mutableStateOf(settings.desktopTableCol1Header) }
+                        var col2Draft by remember(settings.desktopTableCol2Header) { mutableStateOf(settings.desktopTableCol2Header) }
+
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "Study Schedule Table & To-Do Column (Left of Clock)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "Customize column width, table length, headers & visibility for your exam/date table and daily To-Do list.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            SettingsToggleRow(
+                                "Show Exam / Schedule Table",
+                                "2-column date & exam/task table in the column left of the clock",
+                                settings.showDesktopTable,
+                                onToggleShowDesktopTable
+                            )
+                            SettingsToggleRow(
+                                "Show Interactive To-Do List",
+                                "Quick add & check-off tasks directly below the Schedule Table",
+                                settings.showDesktopTodo,
+                                onToggleShowDesktopTodo
+                            )
+
+                            // Editable Title & Column Headers
+                            OutlinedTextField(
+                                value = titleDraft,
+                                onValueChange = { titleDraft = it },
+                                label = { Text("Table Title") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_table_title_input")
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = col1Draft,
+                                    onValueChange = { col1Draft = it },
+                                    label = { Text("Left Column Header") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("settings_table_col1_input")
+                                )
+                                OutlinedTextField(
+                                    value = col2Draft,
+                                    onValueChange = { col2Draft = it },
+                                    label = { Text("Right Column Header") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f).testTag("settings_table_col2_input")
+                                )
+                            }
+                            Button(
+                                onClick = { onUpdateDesktopTableMeta(titleDraft, col1Draft, col2Draft) },
+                                modifier = Modifier.testTag("settings_save_table_headers_btn")
+                            ) {
+                                Text("Save Table Headers", color = Color.White)
+                            }
+
+                            // Table & To-Do Column Width Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Table & To-Do Column Width", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.desktopTableWidthDp} dp", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = settings.desktopTableWidthDp.toFloat(),
+                                    onValueChange = { onSetDesktopTableWidthDp((it / 10f).roundToInt() * 10) },
+                                    valueRange = 220f..520f,
+                                    steps = 29,
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_table_width_slider")
+                                )
+                            }
+
+                            // Table Height (Length) Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Schedule Table Max Height (Length)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.desktopTableHeightDp} dp", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = settings.desktopTableHeightDp.toFloat(),
+                                    onValueChange = { onSetDesktopTableHeightDp((it / 10f).roundToInt() * 10) },
+                                    valueRange = 140f..460f,
+                                    steps = 31,
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_table_height_slider")
+                                )
+                            }
+
+                            // Left Column Split Ratio Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Left / Right Column Split", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(
+                                        "${settings.desktopTableCol1WeightPercent}% / ${100 - settings.desktopTableCol1WeightPercent}%",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = settings.desktopTableCol1WeightPercent.toFloat(),
+                                    onValueChange = { onSetDesktopTableCol1WeightPercent((it / 5f).roundToInt() * 5) },
+                                    valueRange = 25f..55f,
+                                    steps = 5,
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_table_split_slider")
+                                )
+                            }
+
+                            // To-Do List Max Height Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("To-Do List Max Height", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("${settings.desktopTodoHeightDp} dp", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                                }
+                                Slider(
+                                    value = settings.desktopTodoHeightDp.toFloat(),
+                                    onValueChange = { onSetDesktopTodoHeightDp((it / 10f).roundToInt() * 10) },
+                                    valueRange = 140f..420f,
+                                    steps = 27,
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_todo_height_slider")
                                 )
                             }
                         }

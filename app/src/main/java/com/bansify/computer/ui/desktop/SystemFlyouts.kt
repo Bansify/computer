@@ -113,6 +113,8 @@ fun QuickSettingsFlyout(
     onToggleAdBlocker: () -> Unit,
     onSetVolume: (Int) -> Unit,
     onSetBrightness: (Int) -> Unit,
+    onCommitBrightness: (Int) -> Unit = onSetBrightness,
+    brightnessPercent: Int = settings.brightnessPercent,
     onOpenWriteSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAndroidSettings: () -> Unit,
@@ -256,8 +258,15 @@ fun QuickSettingsFlyout(
                         )
                     }
 
-                    // Real System & Launcher Brightness Slider
+                    // Real System & Launcher Brightness Slider (smooth local draft — zero blink or bounce-back)
                     val canWriteSys = SystemPermissionsHelper.canWriteSystemSettings(context)
+                    var isDraggingBrightness by remember { mutableStateOf(false) }
+                    var brightnessDraft by remember { mutableStateOf(brightnessPercent.coerceIn(15, 100).toFloat()) }
+                    LaunchedEffect(brightnessPercent) {
+                        if (!isDraggingBrightness) {
+                            brightnessDraft = brightnessPercent.coerceIn(15, 100).toFloat()
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -272,13 +281,22 @@ fun QuickSettingsFlyout(
                                 .clickable { if (!canWriteSys) onOpenWriteSettings() }
                         )
                         Slider(
-                            value = settings.brightnessPercent.toFloat(),
-                            onValueChange = { onSetBrightness(it.toInt()) },
+                            value = brightnessDraft,
+                            onValueChange = { raw ->
+                                isDraggingBrightness = true
+                                brightnessDraft = raw
+                                onSetBrightness(raw.toInt().coerceIn(15, 100))
+                            },
+                            onValueChangeFinished = {
+                                val finalPct = brightnessDraft.toInt().coerceIn(15, 100)
+                                isDraggingBrightness = false
+                                onCommitBrightness(finalPct)
+                            },
                             valueRange = 15f..100f,
                             modifier = Modifier.weight(1f).testTag("quick_brightness_slider")
                         )
                         Text(
-                            "${settings.brightnessPercent}%",
+                            "${brightnessDraft.toInt().coerceIn(15, 100)}%",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.width(38.dp),

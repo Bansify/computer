@@ -5,10 +5,13 @@ import com.bansify.computer.data.local.BookmarkEntity
 import com.bansify.computer.data.local.BrowserHistoryEntity
 import com.bansify.computer.data.local.ClipboardEntryEntity
 import com.bansify.computer.data.local.DesktopIconPositionEntity
+import com.bansify.computer.data.local.DeletedStickyNoteEntity
 import com.bansify.computer.data.local.DownloadRecordEntity
 import com.bansify.computer.data.local.InstalledWebAppEntity
 import com.bansify.computer.data.local.PinnedAndroidAppEntity
+import com.bansify.computer.data.local.ScheduleTableRowEntity
 import com.bansify.computer.data.local.StickyNoteEntity
+import com.bansify.computer.data.local.TodoItemEntity
 import com.bansify.computer.model.StoreCatalogApp
 import kotlinx.coroutines.flow.Flow
 
@@ -21,6 +24,9 @@ class BansifyRepository(db: BansifyDatabase) {
     private val pinnedAndroidDao = db.pinnedAndroidAppDao()
     private val clipboardDao = db.clipboardDao()
     private val stickyNoteDao = db.stickyNoteDao()
+    private val deletedStickyNoteDao = db.deletedStickyNoteDao()
+    private val scheduleTableRowDao = db.scheduleTableRowDao()
+    private val todoItemDao = db.todoItemDao()
 
     val installedWebApps: Flow<List<InstalledWebAppEntity>> = webAppDao.getAllWebApps()
     val bookmarks: Flow<List<BookmarkEntity>> = bookmarkDao.getAllBookmarks()
@@ -30,6 +36,9 @@ class BansifyRepository(db: BansifyDatabase) {
     val pinnedAndroidApps: Flow<List<PinnedAndroidAppEntity>> = pinnedAndroidDao.getAllPinned()
     val clipboardHistory: Flow<List<ClipboardEntryEntity>> = clipboardDao.getEntries()
     val stickyNotes: Flow<List<StickyNoteEntity>> = stickyNoteDao.getAllNotes()
+    val deletedStickyNotes: Flow<List<DeletedStickyNoteEntity>> = deletedStickyNoteDao.getDeletedNotes()
+    val scheduleRows: Flow<List<ScheduleTableRowEntity>> = scheduleTableRowDao.getAllRows()
+    val todoItems: Flow<List<TodoItemEntity>> = todoItemDao.getAllTodos()
 
     suspend fun installWebApp(app: InstalledWebAppEntity) = webAppDao.upsert(app)
 
@@ -92,9 +101,51 @@ class BansifyRepository(db: BansifyDatabase) {
     suspend fun deleteClipboardEntry(id: Long) = clipboardDao.deleteById(id)
     suspend fun clearUnpinnedClipboard() = clipboardDao.clearUnpinned()
 
-    // Floating Sticky Notes
+    // Floating Sticky Notes & Trash History (Max 10 recently deleted)
     suspend fun upsertStickyNote(note: StickyNoteEntity) = stickyNoteDao.upsert(note)
-    suspend fun deleteStickyNote(id: String) = stickyNoteDao.deleteById(id)
+
+    suspend fun moveStickyNoteToTrash(id: String, maxHistory: Int = 10): Boolean {
+        val existing = stickyNoteDao.getById(id) ?: return false
+        deletedStickyNoteDao.upsert(
+            DeletedStickyNoteEntity(
+                id = existing.id,
+                title = existing.title,
+                content = existing.content,
+                colorHex = existing.colorHex,
+                deletedAt = System.currentTimeMillis()
+            )
+        )
+        deletedStickyNoteDao.trimToMax(maxHistory)
+        stickyNoteDao.deleteById(id)
+        return true
+    }
+
+    suspend fun restoreDeletedStickyNote(deleted: DeletedStickyNoteEntity) {
+        stickyNoteDao.upsert(
+            StickyNoteEntity(
+                id = deleted.id,
+                title = deleted.title,
+                content = deleted.content,
+                colorHex = deleted.colorHex,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        deletedStickyNoteDao.deleteById(deleted.id)
+    }
+
+    suspend fun permanentlyDeleteTrashedNote(id: String) = deletedStickyNoteDao.deleteById(id)
+    suspend fun clearDeletedStickyNotes() = deletedStickyNoteDao.clearAll()
+
+    // Student Schedule / Exam Table Rows
+    suspend fun upsertScheduleRow(row: ScheduleTableRowEntity) = scheduleTableRowDao.upsert(row)
+    suspend fun deleteScheduleRow(id: String) = scheduleTableRowDao.deleteById(id)
+    suspend fun clearScheduleRows() = scheduleTableRowDao.clearAll()
+
+    // Desktop To-Do List Items
+    suspend fun upsertTodoItem(item: TodoItemEntity) = todoItemDao.upsert(item)
+    suspend fun setTodoItemDone(id: String, isDone: Boolean) = todoItemDao.setDone(id, isDone)
+    suspend fun deleteTodoItem(id: String) = todoItemDao.deleteById(id)
+    suspend fun clearCompletedTodos() = todoItemDao.clearCompleted()
 
     companion object {
         val storeCategories = listOf(
